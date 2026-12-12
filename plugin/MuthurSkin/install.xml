@@ -1,0 +1,17 @@
+<?xml version='1.0' standalone='yes'?>
+<extensions>
+  <id>8f3c6a74-6000-4d79-b6d4-6d7574687572</id>
+  <name>PLUGIN_MUTHURSKIN</name>
+  <description>PLUGIN_MUTHURSKIN_DESC</description>
+  <module>Plugins::MuthurSkin::Plugin</module>
+  <version>1.0.0</version>
+  <creator>Squeezelite-JR</creator>
+  <homepageURL>https://github.com/monkinblue/lms-muthur-skin</homepageURL>
+  <defaultState>enabled</defaultState>
+  <type>2</type>
+  <targetApplication>
+    <id>SlimServer</id>
+    <minVersion>8.0.0</minVersion>
+    <maxVersion>*</maxVersion>
+  </targetApplication>
+</extensions>

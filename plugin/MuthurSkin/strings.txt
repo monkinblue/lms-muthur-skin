@@ -1,0 +1,8 @@
+PLUGIN_MUTHURSKIN
+	EN	MU-TH-UR 6000 Skin
+
+PLUGIN_MUTHURSKIN_DESC
+	EN	1979 Alien MU-TH-UR 6000 CRT mainframe terminal web skin for Lyrion Music Server.
+
+MUTHUR_SKIN
+	EN	MU-TH-UR 6000

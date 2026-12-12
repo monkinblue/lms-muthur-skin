@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-plugin/
+*.zip
+.vite/
+coverage/
+*.local
+.DS_Store
+Thumbs.db
+

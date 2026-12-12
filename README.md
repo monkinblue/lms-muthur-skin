@@ -2,6 +2,8 @@
 
 A standalone, drop-in **Lyrion Music Server (LMS 8.x / 9.x)** 3rd-party web skin plugin styled after a 1979 *Alien* MU-TH-UR 6000 CRT mainframe terminal.
 
+![MU-TH-UR 6000 Skin Command Deck running live on Lyrion Music Server](docs/screenshot-command-deck.jpg)
+
 Once installed on LMS, open **`http://<lms-host>:9000/muthur/`** from any desktop, tablet, or mobile browser on your LAN — or choose **MU-TH-UR 6000** in **LMS Server Settings → Interface → Web Interface** as your default skin without disrupting LMS's stock `Default`, `Classic`, or `Material` skins.
 
 ---

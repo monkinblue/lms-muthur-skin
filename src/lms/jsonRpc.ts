@@ -63,6 +63,7 @@ export interface ParsedCliCommand {
   command: LmsRpcCommand;
   isServerCommand: boolean;
   explicitPlayer: boolean;
+  warning?: string;
 }
 
 export interface ParseCliOptions {
@@ -79,7 +80,10 @@ export interface RawCliExecutionResult {
 
 const DEFAULT_ENDPOINT = '/jsonrpc.js';
 const DEFAULT_TIMEOUT_MS = 8000;
-const DEFAULT_ARTWORK_SIZE = 500;
+/** Matches Plugin.pm `artworkspec` precache specs (`300x300_o` grid, `600x600_o` Now Playing). */
+export const ARTWORK_SIZE_GRID = 300;
+export const ARTWORK_SIZE_NOW_PLAYING = 600;
+const DEFAULT_ARTWORK_SIZE = ARTWORK_SIZE_GRID;
 
 const MAC_ADDRESS_RE = /^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/i;
 const DASH_MAC_RE = /^(?:[0-9a-f]{2}-){5}[0-9a-f]{2}$/i;
@@ -342,7 +346,10 @@ export function parseCliCommand(
   const firstLower = first.toLowerCase();
 
   // Explicit server prefix: `- <cmd>` or `@server <cmd>`
-  if ((first === '-' || firstLower === '@server' || first === '') && tokens.length >= 2) {
+  if (first === '-' || firstLower === '@server' || first === '') {
+    if (tokens.length < 2) {
+      throw new Error(`Missing command after "${first || '-'}" server prefix`);
+    }
     return {
       playerId: '',
       command: tokens.slice(1),
@@ -352,7 +359,10 @@ export function parseCliCommand(
   }
 
   // Explicit active player prefix: `@active <cmd>`
-  if (firstLower === '@active' && tokens.length >= 2) {
+  if (firstLower === '@active') {
+    if (tokens.length < 2) {
+      throw new Error('Missing command after "@active" player prefix');
+    }
     if (!activePlayerId) {
       throw new Error('No active player selected for @active command');
     }
@@ -392,8 +402,14 @@ export function parseCliCommand(
     return {
       playerId: activePlayerId,
       command: tokens,
-      isServerCommand: !activePlayerId,
+      isServerCommand: false,
       explicitPlayer: false,
+      ...(!activePlayerId
+        ? {
+            warning:
+              'No active player selected for player-scoped command (prefix with "-" or "@server" for server scope)',
+          }
+        : {}),
     };
   }
 
@@ -410,8 +426,14 @@ export function parseCliCommand(
   return {
     playerId: activePlayerId,
     command: tokens,
-    isServerCommand: !activePlayerId,
+    isServerCommand: false,
     explicitPlayer: false,
+    ...(!activePlayerId
+      ? {
+          warning:
+            'No active player selected for player-scoped command (prefix with "-" or "@server" for server scope)',
+        }
+      : {}),
   };
 }
 
@@ -540,6 +562,12 @@ export class LmsJsonRpcClient {
     options?: ParseCliOptions & JsonRpcRequestOptions,
   ): Promise<RawCliExecutionResult> {
     const parsed = parseCliCommand(rawInput, options);
+    if (!parsed.isServerCommand && !parsed.playerId) {
+      throw new Error(
+        parsed.warning ??
+          'No active player selected for player-scoped command (prefix with "-" or "@server" for server scope)',
+      );
+    }
     const startedAt = Date.now();
     const result = await this.request<RawRecord>(parsed.playerId, parsed.command, {
       timeoutMs: options?.timeoutMs,

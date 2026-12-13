@@ -87,7 +87,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       aria-describedby={descId}
       className={`muthur-dialog ${
         isDanger ? 'muthur-dialog-danger' : 'muthur-dialog-amber'
-      } w-[min(30rem,calc(100%-2rem))] p-0 text-[#9EF7B8]`}
+      } w-[min(30rem,calc(100%-2rem))] p-0 text-p39-bright`}
     >
       <div
         className={`flex items-center gap-2.5 border-b px-4 py-3 ${
@@ -103,15 +103,15 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       </div>
 
       <div id={descId} className="space-y-2.5 px-4 py-4 text-sm leading-relaxed">
-        <p className="text-[#9EF7B8]">{message}</p>
+        <p className="text-p39-bright">{message}</p>
         {detail && (
-          <p className="border-l-2 border-[#1C5C31] pl-3 text-xs text-[#52B872]">{detail}</p>
+          <p className="border-l-2 border-p39-border pl-3 text-xs text-p39-secondary">{detail}</p>
         )}
       </div>
 
       <form
         method="dialog"
-        className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[#1C5C31]/70 bg-[#030805] px-4 py-3"
+        className="flex flex-wrap items-center justify-end gap-2.5 border-t border-p39-border/70 bg-crt-bg px-4 py-3"
       >
         <button
           ref={cancelBtnRef}

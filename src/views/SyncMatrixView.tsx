@@ -116,10 +116,10 @@ export const SyncMatrixView: React.FC = () => {
           <div className="flex items-center gap-2.5">
             <Link2 className="h-5 w-5 text-[#4CEEFF]" aria-hidden={true} />
             <div>
-              <h1 className="font-display text-base font-bold tracking-[0.16em] text-[#33FF66] uppercase">
+              <h1 className="font-display text-base font-bold tracking-[0.16em] text-p39-primary uppercase">
                 MULTI-ROOM SYNC MATRIX
               </h1>
-              <div className="text-xs tabular-nums text-[#52B872]">
+              <div className="text-xs tabular-nums text-p39-secondary">
                 {players.length} PLAYERS · {multiRoomGroups.length} SYNC GROUP
                 {multiRoomGroups.length === 1 ? '' : 'S'} · {standaloneGroups.length} STANDALONE
               </div>
@@ -130,7 +130,7 @@ export const SyncMatrixView: React.FC = () => {
             <div className="flex items-center gap-1.5">
               <label
                 htmlFor="muthur-group-all-leader"
-                className="text-[10px] font-semibold tracking-wider text-[#52B872] uppercase"
+                className="text-[10px] font-semibold tracking-wider text-p39-secondary uppercase"
               >
                 LEADER:
               </label>
@@ -183,7 +183,7 @@ export const SyncMatrixView: React.FC = () => {
       </section>
 
       {players.length === 0 ? (
-        <div className="muthur-panel px-4 py-10 text-center text-xs text-[#52B872]">
+        <div className="muthur-panel px-4 py-10 text-center text-xs text-p39-secondary">
           No LMS players detected. Connect a player or engage Simulation Mode to test Multi-Room Sync.
         </div>
       ) : (
@@ -211,14 +211,14 @@ export const SyncMatrixView: React.FC = () => {
           {/* Standalone Units */}
           {standaloneGroups.length > 0 && (
             <section className="muthur-panel space-y-3 p-4" aria-label="Standalone Players">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1C5C31]/60 pb-2">
-                <h2 className="font-display text-xs font-bold tracking-[0.16em] text-[#52B872] uppercase">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-p39-border/60 pb-2">
+                <h2 className="font-display text-xs font-bold tracking-[0.16em] text-p39-secondary uppercase">
                   STANDALONE UNITS ({standaloneGroups.length})
                 </h2>
                 {effectiveLeaderPlayer && (
-                  <span className="text-[11px] text-[#4E8A62]">
+                  <span className="text-[11px] text-p39-muted">
                     JOIN TARGET LEADER:{' '}
-                    <strong className="text-[#9EF7B8]">{effectiveLeaderPlayer.name}</strong>
+                    <strong className="text-p39-bright">{effectiveLeaderPlayer.name}</strong>
                   </span>
                 )}
               </div>
@@ -261,21 +261,21 @@ export const SyncMatrixView: React.FC = () => {
 
       {/* Local Room Presets */}
       <section className="muthur-panel space-y-3 p-4" aria-label="Local Room Presets">
-        <div className="flex items-center gap-2 border-b border-[#1C5C31]/60 pb-2">
+        <div className="flex items-center gap-2 border-b border-p39-border/60 pb-2">
           <Bookmark className="h-4 w-4 text-[#FFB000]" aria-hidden={true} />
-          <h2 className="font-display text-xs font-bold tracking-[0.16em] text-[#33FF66] uppercase">
+          <h2 className="font-display text-xs font-bold tracking-[0.16em] text-p39-primary uppercase">
             LOCAL ROOM SYNC PRESETS ({preferences.roomPresets.length})
           </h2>
         </div>
 
         <form
           onSubmit={handleSavePreset}
-          className="flex flex-wrap items-end gap-2.5 border border-[#1C5C31]/60 bg-[#030805] p-3 text-xs"
+          className="flex flex-wrap items-end gap-2.5 border border-p39-border/60 bg-crt-bg p-3 text-xs"
         >
           <div className="flex min-w-[12rem] flex-1 flex-col gap-1">
             <label
               htmlFor="muthur-preset-name"
-              className="text-[10px] font-semibold tracking-wider text-[#52B872] uppercase"
+              className="text-[10px] font-semibold tracking-wider text-p39-secondary uppercase"
             >
               PRESET NAME
             </label>
@@ -292,7 +292,7 @@ export const SyncMatrixView: React.FC = () => {
           <div className="flex min-w-[10rem] flex-col gap-1">
             <label
               htmlFor="muthur-preset-leader"
-              className="text-[10px] font-semibold tracking-wider text-[#52B872] uppercase"
+              className="text-[10px] font-semibold tracking-wider text-p39-secondary uppercase"
             >
               CAPTURE GROUP OF
             </label>
@@ -311,12 +311,12 @@ export const SyncMatrixView: React.FC = () => {
             </select>
           </div>
 
-          <label className="flex cursor-pointer items-center gap-2 py-1.5 text-xs text-[#9EF7B8]">
+          <label className="flex cursor-pointer items-center gap-2 py-1.5 text-xs text-p39-bright">
             <input
               type="checkbox"
               checked={includeVolumes}
               onChange={(e) => setIncludeVolumes(e.target.checked)}
-              className="h-4 w-4 accent-[#33FF66]"
+              className="h-4 w-4 accent-[var(--p39-primary)]"
             />
             <span>Include Room Volumes</span>
           </label>
@@ -332,7 +332,7 @@ export const SyncMatrixView: React.FC = () => {
         </form>
 
         {preferences.roomPresets.length === 0 ? (
-          <div className="border border-dashed border-[#1C5C31]/60 bg-[#030805] px-4 py-6 text-center text-xs text-[#52B872]">
+          <div className="border border-dashed border-p39-border/60 bg-crt-bg px-4 py-6 text-center text-xs text-p39-secondary">
             No local room presets saved yet. Group your desired rooms above and save a preset for one-click recall.
           </div>
         ) : (
@@ -346,20 +346,20 @@ export const SyncMatrixView: React.FC = () => {
               return (
                 <li
                   key={preset.id}
-                  className="flex flex-wrap items-center justify-between gap-2.5 border border-[#1C5C31]/70 bg-[#030805] p-3 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-2.5 border border-p39-border/70 bg-crt-bg p-3 text-xs"
                 >
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-display text-sm font-bold text-[#9EF7B8]">
+                      <span className="font-display text-sm font-bold text-p39-bright">
                         {preset.name}
                       </span>
                       {preset.memberVolumes && (
-                        <span className="border border-[#1C5C31] bg-[#07160D] px-1.5 py-0.5 text-[9px] font-semibold text-[#33FF66] uppercase">
+                        <span className="border border-p39-border bg-crt-panel-elev px-1.5 py-0.5 text-[9px] font-semibold text-p39-primary uppercase">
                           +VOLUMES
                         </span>
                       )}
                     </div>
-                    <div className="truncate text-[11px] text-[#52B872]">
+                    <div className="truncate text-[11px] text-p39-secondary">
                       LEADER: <span className="text-[#FFB000]">{leaderName}</span> · ROOMS:{' '}
                       {memberNames.join(', ')}
                     </div>
@@ -426,32 +426,80 @@ const SyncGroupCard: React.FC<SyncGroupCardProps> = ({
   const baseVolumesRef = useRef<Record<string, number> | null>(null);
   const throttleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingValRef = useRef<number | null>(null);
+  const lastDispatchedRef = useRef<number | null>(null);
+  const globalCleanupRef = useRef<(() => void) | null>(null);
+
+  const detachGlobalListeners = useCallback(() => {
+    globalCleanupRef.current?.();
+    globalCleanupRef.current = null;
+  }, []);
 
   useEffect(() => {
     return () => {
+      detachGlobalListeners();
       if (throttleRef.current) clearTimeout(throttleRef.current);
     };
-  }, []);
+  }, [detachGlobalListeners]);
 
   const memberIds = useMemo(() => group.members.map((m) => m.id), [group.members]);
 
   const snapshotBaseVolumes = useCallback(() => {
+    // Exclude muted members from proportional scaling baseline
     const snap: Record<string, number> = {};
     for (const m of group.members) {
-      snap[m.id] = m.volume;
+      if (!m.muted) {
+        snap[m.id] = m.volume;
+      }
     }
     baseVolumesRef.current = snap;
   }, [group.members]);
 
   const flushMasterVolume = useCallback(
     (target: number) => {
+      lastDispatchedRef.current = target;
       const snap =
         baseVolumesRef.current ??
-        Object.fromEntries(group.members.map((m) => [m.id, m.volume]));
+        Object.fromEntries(group.members.filter((m) => !m.muted).map((m) => [m.id, m.volume]));
       void onSetGroupMasterVolume(snap, target);
     },
     [group.members, onSetGroupMasterVolume],
   );
+
+  const handleMasterCommit = useCallback(() => {
+    detachGlobalListeners();
+    if (throttleRef.current) {
+      clearTimeout(throttleRef.current);
+      throttleRef.current = null;
+    }
+    if (pendingValRef.current !== null && pendingValRef.current !== lastDispatchedRef.current) {
+      flushMasterVolume(pendingValRef.current);
+    }
+    pendingValRef.current = null;
+    lastDispatchedRef.current = null;
+    setDragMaster(null);
+    baseVolumesRef.current = null;
+  }, [detachGlobalListeners, flushMasterVolume]);
+
+  const handleMasterPointerDown = () => {
+    snapshotBaseVolumes();
+    lastDispatchedRef.current = null;
+    detachGlobalListeners();
+    if (typeof window !== 'undefined') {
+      const onGlobalEnd = () => handleMasterCommit();
+      window.addEventListener('pointerup', onGlobalEnd, { once: true });
+      window.addEventListener('pointercancel', onGlobalEnd, { once: true });
+      globalCleanupRef.current = () => {
+        window.removeEventListener('pointerup', onGlobalEnd);
+        window.removeEventListener('pointercancel', onGlobalEnd);
+      };
+    }
+  };
+
+  const handleMasterFocus = () => {
+    if (!baseVolumesRef.current) {
+      snapshotBaseVolumes();
+    }
+  };
 
   const handleMasterChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const next = Math.min(100, Math.max(0, Number(e.target.value)));
@@ -463,24 +511,16 @@ const SyncGroupCard: React.FC<SyncGroupCardProps> = ({
     if (!throttleRef.current) {
       throttleRef.current = setTimeout(() => {
         throttleRef.current = null;
-        if (pendingValRef.current !== null) {
-          flushMasterVolume(pendingValRef.current);
+        if (
+          pendingValRef.current !== null &&
+          pendingValRef.current !== lastDispatchedRef.current
+        ) {
+          const val = pendingValRef.current;
+          pendingValRef.current = null;
+          flushMasterVolume(val);
         }
       }, VOLUME_THROTTLE_MS);
     }
-  };
-
-  const handleMasterCommit = () => {
-    if (throttleRef.current) {
-      clearTimeout(throttleRef.current);
-      throttleRef.current = null;
-    }
-    if (pendingValRef.current !== null) {
-      flushMasterVolume(pendingValRef.current);
-      pendingValRef.current = null;
-    }
-    setDragMaster(null);
-    baseVolumesRef.current = null;
   };
 
   const displayedMaster = dragMaster !== null ? dragMaster : group.averageVolume;
@@ -492,7 +532,7 @@ const SyncGroupCard: React.FC<SyncGroupCardProps> = ({
       aria-label={`Sync group led by ${group.leader.name}`}
     >
       {/* Group Header & Proportional Master Gain */}
-      <div className="flex flex-col gap-3 border-b border-[#1C5C31]/70 pb-3 md:flex-row md:items-center md:justify-between">
+      <div className="flex flex-col gap-3 border-b border-p39-border/70 pb-3 md:flex-row md:items-center md:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="border border-[#4CEEFF]/70 bg-[#05181C] px-2 py-0.5 text-[10px] font-bold tracking-widest text-[#4CEEFF] uppercase">
@@ -503,7 +543,7 @@ const SyncGroupCard: React.FC<SyncGroupCardProps> = ({
               LEADER: {group.leader.name}
             </span>
             {group.isPlaying && (
-              <span className="text-[10px] font-semibold tracking-wider text-[#33FF66] uppercase">
+              <span className="text-[10px] font-semibold tracking-wider text-p39-primary uppercase">
                 ▶ PLAYING
               </span>
             )}
@@ -535,7 +575,7 @@ const SyncGroupCard: React.FC<SyncGroupCardProps> = ({
           <div className="flex min-w-0 flex-1 flex-col">
             <div className="flex items-center justify-between text-[10px] font-semibold tracking-wider uppercase">
               <span className="text-[#4CEEFF]">MASTER GROUP GAIN</span>
-              <span className="tabular-nums text-[#9EF7B8]">
+              <span className="tabular-nums text-p39-bright">
                 {group.allMuted ? 'MUTE' : `${Math.round(displayedMaster)}%`}
               </span>
             </div>
@@ -549,11 +589,10 @@ const SyncGroupCard: React.FC<SyncGroupCardProps> = ({
               aria-valuetext={
                 group.allMuted ? `${Math.round(displayedMaster)}% (Muted)` : `${Math.round(displayedMaster)}%`
               }
-              onPointerDown={snapshotBaseVolumes}
-              onFocus={snapshotBaseVolumes}
+              onPointerDown={handleMasterPointerDown}
+              onFocus={handleMasterFocus}
               onPointerUp={handleMasterCommit}
               onPointerCancel={handleMasterCommit}
-              onKeyUp={handleMasterCommit}
               onBlur={handleMasterCommit}
               onChange={handleMasterChange}
               style={{ '--slider-progress': `${Math.round(sliderVal)}%` } as React.CSSProperties}
@@ -627,12 +666,49 @@ const PlayerUnitRow: React.FC<PlayerUnitRowProps> = ({
   const [localVol, setLocalVol] = useState<number | null>(null);
   const throttleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRef = useRef<number | null>(null);
+  const lastDispatchedRef = useRef<number | null>(null);
+  const globalCleanupRef = useRef<(() => void) | null>(null);
+
+  const detachGlobalListeners = useCallback(() => {
+    globalCleanupRef.current?.();
+    globalCleanupRef.current = null;
+  }, []);
 
   useEffect(() => {
     return () => {
+      detachGlobalListeners();
       if (throttleRef.current) clearTimeout(throttleRef.current);
     };
-  }, []);
+  }, [detachGlobalListeners]);
+
+  const handleVolCommit = useCallback(() => {
+    detachGlobalListeners();
+    if (throttleRef.current) {
+      clearTimeout(throttleRef.current);
+      throttleRef.current = null;
+    }
+    if (pendingRef.current !== null && pendingRef.current !== lastDispatchedRef.current) {
+      lastDispatchedRef.current = pendingRef.current;
+      onSetVolume(pendingRef.current);
+    }
+    pendingRef.current = null;
+    lastDispatchedRef.current = null;
+    setLocalVol(null);
+  }, [detachGlobalListeners, onSetVolume]);
+
+  const handleVolPointerDown = () => {
+    lastDispatchedRef.current = null;
+    detachGlobalListeners();
+    if (typeof window !== 'undefined') {
+      const onGlobalEnd = () => handleVolCommit();
+      window.addEventListener('pointerup', onGlobalEnd, { once: true });
+      window.addEventListener('pointercancel', onGlobalEnd, { once: true });
+      globalCleanupRef.current = () => {
+        window.removeEventListener('pointerup', onGlobalEnd);
+        window.removeEventListener('pointercancel', onGlobalEnd);
+      };
+    }
+  };
 
   const handleVolChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const next = Math.min(100, Math.max(0, Number(e.target.value)));
@@ -641,23 +717,14 @@ const PlayerUnitRow: React.FC<PlayerUnitRowProps> = ({
     if (!throttleRef.current) {
       throttleRef.current = setTimeout(() => {
         throttleRef.current = null;
-        if (pendingRef.current !== null) {
-          onSetVolume(pendingRef.current);
+        if (pendingRef.current !== null && pendingRef.current !== lastDispatchedRef.current) {
+          const val = pendingRef.current;
+          pendingRef.current = null;
+          lastDispatchedRef.current = val;
+          onSetVolume(val);
         }
       }, VOLUME_THROTTLE_MS);
     }
-  };
-
-  const handleVolCommit = () => {
-    if (throttleRef.current) {
-      clearTimeout(throttleRef.current);
-      throttleRef.current = null;
-    }
-    if (pendingRef.current !== null) {
-      onSetVolume(pendingRef.current);
-      pendingRef.current = null;
-    }
-    setLocalVol(null);
   };
 
   const displayedVol = localVol !== null ? localVol : player.volume;
@@ -667,8 +734,8 @@ const PlayerUnitRow: React.FC<PlayerUnitRowProps> = ({
     <article
       className={`flex flex-col gap-2.5 border p-3 text-xs ${
         isActive
-          ? 'border-[#33FF66]/80 bg-[#07160D]'
-          : 'border-[#1C5C31]/70 bg-[#030805]'
+          ? 'border-p39-primary/80 bg-crt-panel-elev'
+          : 'border-p39-border/70 bg-crt-bg'
       }`}
     >
       {/* Top Info + Power & Sync Actions */}
@@ -678,23 +745,23 @@ const PlayerUnitRow: React.FC<PlayerUnitRowProps> = ({
             <Speaker
               className={`h-3.5 w-3.5 shrink-0 ${
                 player.mode === 'play'
-                  ? 'text-[#33FF66]'
+                  ? 'text-p39-primary'
                   : player.power
-                    ? 'text-[#52B872]'
-                    : 'text-[#4E8A62]'
+                    ? 'text-p39-secondary'
+                    : 'text-p39-muted'
               }`}
               aria-hidden={true}
             />
             <button
               type="button"
               onClick={onSelect}
-              className="truncate text-left font-display text-sm font-bold text-[#9EF7B8] hover:text-[#33FF66] focus-visible:outline-2 focus-visible:outline-[#33FF66]"
+              className="truncate text-left font-display text-sm font-bold text-p39-bright hover:text-p39-primary focus-visible:outline-2 focus-visible:outline-p39-primary"
               title="Select as active deck player"
             >
               {player.name}
             </button>
             {isActive && (
-              <span className="border border-[#33FF66]/70 bg-[#030805] px-1.5 py-0.5 text-[9px] font-bold text-[#33FF66] uppercase">
+              <span className="border border-p39-primary/70 bg-crt-bg px-1.5 py-0.5 text-[9px] font-bold text-p39-primary uppercase">
                 ACTIVE
               </span>
             )}
@@ -704,14 +771,14 @@ const PlayerUnitRow: React.FC<PlayerUnitRowProps> = ({
               </span>
             )}
           </div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] tabular-nums text-[#52B872]">
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] tabular-nums text-p39-secondary">
             <span>{player.modelName || player.model}</span>
             {player.ip && <span>· {player.ip}</span>}
             <span>· {player.mode.toUpperCase()}</span>
             {!player.connected && <span className="text-[#FF6247]">· OFFLINE</span>}
           </div>
           {trackHint && (
-            <div className="mt-1 truncate text-[11px] text-[#9EF7B8]/85">▶ {trackHint}</div>
+            <div className="mt-1 truncate text-[11px] text-p39-bright/85">▶ {trackHint}</div>
           )}
         </div>
 
@@ -769,7 +836,7 @@ const PlayerUnitRow: React.FC<PlayerUnitRowProps> = ({
       </div>
 
       {/* Individual Room Volume Slider + Mute */}
-      <div className="flex items-center gap-2 border-t border-[#1C5C31]/45 pt-2">
+      <div className="flex items-center gap-2 border-t border-p39-border/45 pt-2">
         <button
           type="button"
           onClick={onToggleMute}
@@ -798,10 +865,10 @@ const PlayerUnitRow: React.FC<PlayerUnitRowProps> = ({
               ? `${Math.round(displayedVol)}% (Muted)`
               : `${Math.round(displayedVol)}%`
           }
+          onPointerDown={handleVolPointerDown}
           onChange={handleVolChange}
           onPointerUp={handleVolCommit}
           onPointerCancel={handleVolCommit}
-          onKeyUp={handleVolCommit}
           onBlur={handleVolCommit}
           style={{ '--slider-progress': `${Math.round(effectiveVol)}%` } as React.CSSProperties}
           className="muthur-range min-w-0 flex-1"
@@ -809,7 +876,7 @@ const PlayerUnitRow: React.FC<PlayerUnitRowProps> = ({
 
         <span
           className={`w-10 shrink-0 text-right text-[11px] font-semibold tabular-nums ${
-            player.muted ? 'text-[#FF6247]' : 'text-[#9EF7B8]'
+            player.muted ? 'text-[#FF6247]' : 'text-p39-bright'
           }`}
         >
           {player.muted ? 'MUTE' : `${Math.round(displayedVol)}%`}

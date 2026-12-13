@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { PlaybackMode } from '@/lms/types';
+import type { PhosphorProfile, PlaybackMode } from '@/lms/types';
+import { useLms } from '@/state';
 
 export interface OscilloscopeCanvasProps {
   mode: PlaybackMode;
-  elapsedTime: number;
+  /** Optional explicit elapsed time override; if omitted, sampled inside rAF via getElapsedTime() (zero 4 Hz React re-renders). */
+  elapsedTime?: number;
   duration: number;
   volume: number;
   muted: boolean;
@@ -12,6 +14,9 @@ export interface OscilloscopeCanvasProps {
   bitrate?: string;
   codec?: string;
   crtEffectsEnabled?: boolean;
+  phosphorProfile?: PhosphorProfile;
+  /** Suspends rAF loop (e.g. pause CommandView canvas while ScreensaverTelemetry is mounted). */
+  paused?: boolean;
   variant?: 'compact' | 'deck' | 'screensaver';
   className?: string;
 }
@@ -27,7 +32,87 @@ interface HarmonicProfile {
   secondaryPhase: number;
 }
 
-const LOSSLESS_TOKENS = ['flc', 'flac', 'alc', 'alac', 'wav', 'aif', 'pcm', 'dsd', 'dsf'];
+interface ScopePalette {
+  bgInner: string;
+  bgOuter: string;
+  gridDiv: string;
+  gridAxis: string;
+  gridTicks: string;
+  hudPrimary: string;
+  hudMuted: string;
+  secondaryTrace: string;
+  trailRgb: string;
+  bloomStroke: string;
+  bloomShadow: string;
+  mainStroke: string;
+  coreStroke: string;
+  dotFill: string;
+  idlePause: string;
+  idleStop: string;
+  tubeLabel: string;
+}
+
+const SCOPE_PALETTES: Record<PhosphorProfile, ScopePalette> = {
+  green: {
+    bgInner: '#041209',
+    bgOuter: '#020704',
+    gridDiv: 'rgba(28, 92, 49, 0.42)',
+    gridAxis: 'rgba(51, 255, 102, 0.28)',
+    gridTicks: 'rgba(82, 184, 114, 0.34)',
+    hudPrimary: 'rgba(82, 184, 114, 0.85)',
+    hudMuted: 'rgba(78, 138, 98, 0.9)',
+    secondaryTrace: 'rgba(82, 184, 114, 0.26)',
+    trailRgb: '51, 255, 102',
+    bloomStroke: 'rgba(51, 255, 102, 0.22)',
+    bloomShadow: 'rgba(51, 255, 102, 0.45)',
+    mainStroke: '#33FF66',
+    coreStroke: '#9EF7B8',
+    dotFill: '#D8FFE3',
+    idlePause: 'rgba(82, 184, 114, 0.72)',
+    idleStop: 'rgba(78, 138, 98, 0.6)',
+    tubeLabel: 'P39 PHOSPHOR // TB 10MS/DIV',
+  },
+  amber: {
+    bgInner: '#170E03',
+    bgOuter: '#080501',
+    gridDiv: 'rgba(122, 83, 6, 0.44)',
+    gridAxis: 'rgba(255, 176, 0, 0.30)',
+    gridTicks: 'rgba(212, 146, 34, 0.36)',
+    hudPrimary: 'rgba(212, 146, 34, 0.88)',
+    hudMuted: 'rgba(158, 110, 30, 0.9)',
+    secondaryTrace: 'rgba(212, 146, 34, 0.26)',
+    trailRgb: '255, 176, 0',
+    bloomStroke: 'rgba(255, 176, 0, 0.24)',
+    bloomShadow: 'rgba(255, 176, 0, 0.48)',
+    mainStroke: '#FFB000',
+    coreStroke: '#FFE394',
+    dotFill: '#FFF4CC',
+    idlePause: 'rgba(212, 146, 34, 0.74)',
+    idleStop: 'rgba(158, 110, 30, 0.62)',
+    tubeLabel: 'P3 AMBER PHOSPHOR // TB 10MS/DIV',
+  },
+  white: {
+    bgInner: '#101513',
+    bgOuter: '#060807',
+    gridDiv: 'rgba(78, 102, 91, 0.42)',
+    gridAxis: 'rgba(226, 240, 232, 0.26)',
+    gridTicks: 'rgba(161, 184, 172, 0.34)',
+    hudPrimary: 'rgba(161, 184, 172, 0.88)',
+    hudMuted: 'rgba(124, 148, 136, 0.9)',
+    secondaryTrace: 'rgba(161, 184, 172, 0.25)',
+    trailRgb: '226, 240, 232',
+    bloomStroke: 'rgba(226, 240, 232, 0.20)',
+    bloomShadow: 'rgba(226, 240, 232, 0.42)',
+    mainStroke: '#E2F0E8',
+    coreStroke: '#FFFFFF',
+    dotFill: '#FFFFFF',
+    idlePause: 'rgba(161, 184, 172, 0.72)',
+    idleStop: 'rgba(124, 148, 136, 0.6)',
+    tubeLabel: 'P4 LAB WHITE // TB 10MS/DIV',
+  },
+};
+
+const LOSSLESS_TOKENS = ['flc', 'flac', 'alc', 'alac', 'wav', 'wv', 'aif', 'pcm', 'dsd', 'dsf'];
 
 function hashTrackSeed(seed: string): number {
   let hash = 2166136261;
@@ -39,7 +124,6 @@ function hashTrackSeed(seed: string): number {
 }
 
 function nextUnit(state: { value: number }): number {
-  // Mulberry32 deterministic step in [0, 1)
   state.value = (state.value + 0x6d2b79f5) >>> 0;
   let t = Math.imul(state.value ^ (state.value >>> 15), 1 | state.value);
   t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
@@ -83,11 +167,11 @@ const VARIANT_HEIGHT_CLASS: Record<'compact' | 'deck' | 'screensaver', string> =
 };
 
 /**
- * HTML5 `<canvas>` 1979 Tektronix / MU-TH-UR P39 green phosphor oscilloscope.
- * Driven deterministically by LMS playback telemetry (zero extra audio streams),
- * with crisp DPR scaling, ResizeObserver responsiveness, phosphor persistence
- * trails, calibrated graticule grid, and automatic rAF pause on `document.hidden`
- * or `prefers-reduced-motion: reduce`.
+ * HTML5 `<canvas>` 1979 Tektronix / MU-TH-UR phosphor oscilloscope.
+ * - Offscreen graticule & gradient cache rebuilt ONLY on resize / variant / phosphor change.
+ * - Suspends rAF immediately when `paused`, `document.hidden`, or `prefers-reduced-motion: reduce`.
+ * - True static frame under `prefers-reduced-motion: reduce` (zero 4fps redraw jitter).
+ * - Samples live elapsed time via `getElapsedTime()` inside rAF with zero 4 Hz React re-renders.
  */
 export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
   mode,
@@ -100,9 +184,14 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
   bitrate,
   codec,
   crtEffectsEnabled = true,
+  phosphorProfile,
+  paused = false,
   variant = 'deck',
   className = '',
 }) => {
+  const { getElapsedTime, preferences } = useLms();
+  const activePhosphor: PhosphorProfile = phosphorProfile ?? preferences.phosphorProfile ?? 'green';
+
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const redrawStaticRef = useRef<(() => void) | null>(null);
@@ -118,10 +207,10 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
     [trackId, sampleRate, bitrate, codec],
   );
 
-  // Store latest live telemetry in a ref so the rAF loop stays silky without restarts
   const liveRef = useRef({
     mode,
     elapsedTime,
+    getElapsedTime,
     duration,
     volume,
     muted,
@@ -129,12 +218,15 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
     bitrate,
     codec,
     crtEffectsEnabled,
+    phosphorProfile: activePhosphor,
+    paused,
     variant,
     profile,
   });
   liveRef.current = {
     mode,
     elapsedTime,
+    getElapsedTime,
     duration,
     volume,
     muted,
@@ -142,6 +234,8 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
     bitrate,
     codec,
     crtEffectsEnabled,
+    phosphorProfile: activePhosphor,
+    paused,
     variant,
     profile,
   };
@@ -175,6 +269,93 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
     let phaseClock = 0;
     let trailHistory: Float32Array[] = [];
 
+    // Offscreen cached graticule & CRT backing canvas (rebuilt only on resize / variant / phosphor change)
+    let graticuleCanvas: HTMLCanvasElement | null = null;
+    let cachedGraticuleKey = '';
+
+    const rebuildGraticuleCache = () => {
+      const state = liveRef.current;
+      const palette = SCOPE_PALETTES[state.phosphorProfile];
+      const nextKey = `${cssWidth}x${cssHeight}@${dpr}:${state.variant}:${state.phosphorProfile}`;
+      if (graticuleCanvas && cachedGraticuleKey === nextKey) return;
+
+      if (!graticuleCanvas) {
+        graticuleCanvas = document.createElement('canvas');
+      }
+      graticuleCanvas.width = Math.round(cssWidth * dpr);
+      graticuleCanvas.height = Math.round(cssHeight * dpr);
+      const gctx = graticuleCanvas.getContext('2d');
+      if (!gctx) return;
+
+      gctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const cols = state.variant === 'compact' ? 6 : 10;
+      const rows = state.variant === 'compact' ? 2 : 4;
+
+      const bgGrad = gctx.createRadialGradient(
+        cssWidth * 0.5,
+        cssHeight * 0.5,
+        cssHeight * 0.1,
+        cssWidth * 0.5,
+        cssHeight * 0.5,
+        Math.max(cssWidth, cssHeight) * 0.72,
+      );
+      bgGrad.addColorStop(0, palette.bgInner);
+      bgGrad.addColorStop(1, palette.bgOuter);
+      gctx.fillStyle = bgGrad;
+      gctx.fillRect(0, 0, cssWidth, cssHeight);
+
+      gctx.save();
+      gctx.lineWidth = 1;
+      gctx.strokeStyle = palette.gridDiv;
+
+      for (let c = 1; c < cols; c += 1) {
+        const x = Math.round((c / cols) * cssWidth) + 0.5;
+        gctx.beginPath();
+        gctx.moveTo(x, 0);
+        gctx.lineTo(x, cssHeight);
+        gctx.stroke();
+      }
+
+      for (let r = 1; r < rows; r += 1) {
+        const y = Math.round((r / rows) * cssHeight) + 0.5;
+        gctx.beginPath();
+        gctx.moveTo(0, y);
+        gctx.lineTo(cssWidth, y);
+        gctx.stroke();
+      }
+
+      const cx = Math.round(cssWidth * 0.5) + 0.5;
+      const cy = Math.round(cssHeight * 0.5) + 0.5;
+      gctx.strokeStyle = palette.gridAxis;
+      gctx.beginPath();
+      gctx.moveTo(0, cy);
+      gctx.lineTo(cssWidth, cy);
+      gctx.moveTo(cx, 0);
+      gctx.lineTo(cx, cssHeight);
+      gctx.stroke();
+
+      if (state.variant !== 'compact') {
+        const tickCountX = cols * 5;
+        const tickCountY = rows * 4;
+        gctx.strokeStyle = palette.gridTicks;
+        gctx.beginPath();
+        for (let i = 1; i < tickCountX; i += 1) {
+          const tx = Math.round((i / tickCountX) * cssWidth) + 0.5;
+          gctx.moveTo(tx, cy - 3);
+          gctx.lineTo(tx, cy + 3);
+        }
+        for (let i = 1; i < tickCountY; i += 1) {
+          const ty = Math.round((i / tickCountY) * cssHeight) + 0.5;
+          gctx.moveTo(cx - 3, ty);
+          gctx.lineTo(cx + 3, ty);
+        }
+        gctx.stroke();
+      }
+      gctx.restore();
+      cachedGraticuleKey = nextKey;
+    };
+
     const resizeCanvas = (): boolean => {
       const rawW = container.clientWidth;
       const rawH = container.clientHeight;
@@ -195,6 +376,7 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
         canvas.width = nextPixelW;
         canvas.height = nextPixelH;
         trailHistory = [];
+        cachedGraticuleKey = '';
         return true;
       }
       return false;
@@ -204,6 +386,7 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
       sampleCount: number,
       t: number,
       secondary: boolean,
+      elapsedPhase: number,
     ): Float32Array => {
       const state = liveRef.current;
       const out = new Float32Array(sampleCount);
@@ -211,13 +394,9 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
       const maxSpan = cssHeight * (state.variant === 'compact' ? 0.36 : 0.38);
       const p = state.profile;
       const clampedVol = Math.max(0, Math.min(100, state.volume));
-      const elapsedPhase = Number.isFinite(state.elapsedTime) ? state.elapsedTime : 0;
 
       if (state.mode === 'play') {
-        const volGain = state.muted
-          ? 0.13
-          : 0.2 + 0.74 * (clampedVol / 100);
-        // Slow musical phrasing envelope anchored to elapsedTime + smooth clock
+        const volGain = state.muted ? 0.13 : 0.2 + 0.74 * (clampedVol / 100);
         const phraseEnv =
           0.74 +
           0.16 * Math.sin(t * p.tempoRate + elapsedPhase * 0.45) +
@@ -240,12 +419,16 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
             Math.sin(angle * 8.13 - drift * 2.75) *
             (0.6 + 0.4 * Math.sin(u * Math.PI * 3 + t * 2.2));
 
-          const normalized = (f1 + f2 + f3 + f5 + shimmer) / (1 + p.h2Weight + p.h3Weight + p.h5Weight + p.hiResShimmer);
+          const normalized =
+            (f1 + f2 + f3 + f5 + shimmer) /
+            (1 + p.h2Weight + p.h3Weight + p.h5Weight + p.hiResShimmer);
           out[i] = midY - normalized * amp * edgeWindow;
         }
       } else {
-        // Quiet 60Hz baseline hum on pause/stop
-        const humAmp = state.mode === 'pause' ? Math.min(3.5, maxSpan * 0.08) : Math.min(1.6, maxSpan * 0.04);
+        const humAmp =
+          state.mode === 'pause'
+            ? Math.min(3.5, maxSpan * 0.08)
+            : Math.min(1.6, maxSpan * 0.04);
         for (let i = 0; i < sampleCount; i += 1) {
           const u = i / (sampleCount - 1);
           const hum =
@@ -255,79 +438,6 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
         }
       }
       return out;
-    };
-
-    const drawGraticule = () => {
-      const state = liveRef.current;
-      const cols = state.variant === 'compact' ? 6 : 10;
-      const rows = state.variant === 'compact' ? 2 : 4;
-
-      // Deep CRT phosphor backing with subtle edge falloff
-      const bgGrad = ctx.createRadialGradient(
-        cssWidth * 0.5,
-        cssHeight * 0.5,
-        cssHeight * 0.1,
-        cssWidth * 0.5,
-        cssHeight * 0.5,
-        Math.max(cssWidth, cssHeight) * 0.72,
-      );
-      bgGrad.addColorStop(0, '#041209');
-      bgGrad.addColorStop(1, '#020704');
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, cssWidth, cssHeight);
-
-      ctx.save();
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = 'rgba(28, 92, 49, 0.42)';
-
-      // Vertical divisions
-      for (let c = 1; c < cols; c += 1) {
-        const x = Math.round((c / cols) * cssWidth) + 0.5;
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, cssHeight);
-        ctx.stroke();
-      }
-
-      // Horizontal divisions
-      for (let r = 1; r < rows; r += 1) {
-        const y = Math.round((r / rows) * cssHeight) + 0.5;
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(cssWidth, y);
-        ctx.stroke();
-      }
-
-      // Center cross axes
-      const cx = Math.round(cssWidth * 0.5) + 0.5;
-      const cy = Math.round(cssHeight * 0.5) + 0.5;
-      ctx.strokeStyle = 'rgba(51, 255, 102, 0.28)';
-      ctx.beginPath();
-      ctx.moveTo(0, cy);
-      ctx.lineTo(cssWidth, cy);
-      ctx.moveTo(cx, 0);
-      ctx.lineTo(cx, cssHeight);
-      ctx.stroke();
-
-      // Fine Tektronix calibration subdivision ticks along center axes
-      if (state.variant !== 'compact') {
-        const tickCountX = cols * 5;
-        const tickCountY = rows * 4;
-        ctx.strokeStyle = 'rgba(82, 184, 114, 0.34)';
-        ctx.beginPath();
-        for (let i = 1; i < tickCountX; i += 1) {
-          const tx = Math.round((i / tickCountX) * cssWidth) + 0.5;
-          ctx.moveTo(tx, cy - 3);
-          ctx.lineTo(tx, cy + 3);
-        }
-        for (let i = 1; i < tickCountY; i += 1) {
-          const ty = Math.round((i / tickCountY) * cssHeight) + 0.5;
-          ctx.moveTo(cx - 3, ty);
-          ctx.lineTo(cx + 3, ty);
-        }
-        ctx.stroke();
-      }
-      ctx.restore();
     };
 
     const strokeTrace = (
@@ -366,9 +476,10 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
       ctx.restore();
     };
 
-    const drawHudLabels = () => {
+    const drawHudLabels = (elapsedSec: number) => {
       const state = liveRef.current;
       if (state.variant === 'compact') return;
+      const palette = SCOPE_PALETTES[state.phosphorProfile];
 
       const fontSize = state.variant === 'screensaver' ? 11 : 10;
       ctx.save();
@@ -385,12 +496,9 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
             : `SIG: LOCKED // GAIN ${Math.round(state.volume)}%`;
 
       ctx.fillStyle =
-        state.mode === 'play' && state.muted
-          ? 'rgba(255, 176, 0, 0.88)'
-          : 'rgba(82, 184, 114, 0.85)';
+        state.mode === 'play' && state.muted ? 'rgba(255, 176, 0, 0.88)' : palette.hudPrimary;
       ctx.fillText(statusLabel, 10, 8);
 
-      // Top-right audio spec readout
       const metaParts: string[] = [];
       if (state.codec) metaParts.push(state.codec.toUpperCase());
       if (state.sampleRate && state.sampleRate > 0) {
@@ -401,41 +509,48 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
       const rightLabel = metaParts.length > 0 ? metaParts.join(' // ') : 'CH1 2.0V/DIV';
 
       ctx.textAlign = 'right';
-      ctx.fillStyle = 'rgba(78, 138, 98, 0.9)';
+      ctx.fillStyle = palette.hudMuted;
       ctx.fillText(rightLabel, cssWidth - 10, 8);
 
-      // Bottom calibration strip
       ctx.textBaseline = 'bottom';
       ctx.textAlign = 'left';
-      ctx.fillStyle = 'rgba(78, 138, 98, 0.78)';
-      ctx.fillText('P39 PHOSPHOR // TB 10MS/DIV', 10, cssHeight - 7);
+      ctx.fillStyle = palette.hudMuted;
+      ctx.fillText(palette.tubeLabel, 10, cssHeight - 7);
 
       if (state.duration > 0 && state.variant === 'screensaver') {
-        const pct = Math.min(100, Math.max(0, Math.round((state.elapsedTime / state.duration) * 100)));
+        const pct = Math.min(100, Math.max(0, Math.round((elapsedSec / state.duration) * 100)));
         ctx.textAlign = 'right';
         ctx.fillText(`SCAN ${String(pct).padStart(3, '0')}%`, cssWidth - 10, cssHeight - 7);
       }
       ctx.restore();
     };
 
-    const renderFrame = (t: number, recordTrail: boolean) => {
+    const renderFrame = (t: number, recordTrail: boolean, staticFrame = false) => {
       const state = liveRef.current;
+      const palette = SCOPE_PALETTES[state.phosphorProfile];
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      drawGraticule();
+      rebuildGraticuleCache();
+      if (graticuleCanvas) {
+        ctx.drawImage(graticuleCanvas, 0, 0, cssWidth, cssHeight);
+      }
+
+      const rawElapsed = staticFrame
+        ? 0
+        : state.elapsedTime !== undefined
+          ? state.elapsedTime
+          : state.getElapsedTime();
+      const elapsedSec = Number.isFinite(rawElapsed) ? rawElapsed : 0;
 
       const sampleCount = Math.max(80, Math.min(260, Math.round(cssWidth / 3)));
-      const primaryPoints = sampleWaveform(sampleCount, t, false);
+      const primaryPoints = sampleWaveform(sampleCount, t, false, elapsedSec);
       const isMutedPlaying = state.mode === 'play' && state.muted;
 
-      // Secondary reference harmonic channel for deck & screensaver depth
       if (state.mode === 'play' && state.variant !== 'compact') {
-        const secondaryPoints = sampleWaveform(sampleCount, t, true);
+        const secondaryPoints = sampleWaveform(sampleCount, t, true, elapsedSec);
         strokeTrace(
           secondaryPoints,
-          isMutedPlaying
-            ? 'rgba(199, 137, 22, 0.24)'
-            : 'rgba(82, 184, 114, 0.26)',
+          isMutedPlaying ? 'rgba(199, 137, 22, 0.24)' : palette.secondaryTrace,
           1.1,
           0,
           'transparent',
@@ -443,26 +558,24 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
         );
       }
 
-      // Phosphor persistence afterglow trails (clean ring buffer, zero muddy accumulation)
-      if (state.crtEffectsEnabled && trailHistory.length > 0) {
+      if (state.crtEffectsEnabled && !staticFrame && trailHistory.length > 0) {
         const trailLen = trailHistory.length;
         for (let idx = 0; idx < trailLen; idx += 1) {
           const alpha = ((idx + 1) / (trailLen + 1)) * (state.mode === 'play' ? 0.24 : 0.12);
           const color = isMutedPlaying
             ? `rgba(255, 176, 0, ${alpha.toFixed(3)})`
-            : `rgba(51, 255, 102, ${alpha.toFixed(3)})`;
+            : `rgba(${palette.trailRgb}, ${alpha.toFixed(3)})`;
           strokeTrace(trailHistory[idx], color, 2.0);
         }
       }
 
-      if (recordTrail) {
+      if (recordTrail && !staticFrame) {
         trailHistory.push(primaryPoints);
         if (trailHistory.length > 4) {
           trailHistory.shift();
         }
       }
 
-      // Main P39 cathode-ray beam: outer bloom + primary beam + hot phosphor core
       const mainWidth =
         state.variant === 'screensaver' ? 2.4 : state.variant === 'compact' ? 1.6 : 2.0;
 
@@ -480,45 +593,45 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
         if (state.crtEffectsEnabled) {
           strokeTrace(
             primaryPoints,
-            'rgba(51, 255, 102, 0.22)',
+            palette.bloomStroke,
             mainWidth + 4,
             10,
-            'rgba(51, 255, 102, 0.45)',
+            palette.bloomShadow,
           );
         }
-        strokeTrace(primaryPoints, '#33FF66', mainWidth);
-        strokeTrace(primaryPoints, '#9EF7B8', Math.max(0.8, mainWidth * 0.42));
+        strokeTrace(primaryPoints, palette.mainStroke, mainWidth);
+        strokeTrace(primaryPoints, palette.coreStroke, Math.max(0.8, mainWidth * 0.42));
 
-        // Subtle CRT beam scan reticle point
-        const scanU = (t * 0.28) % 1;
-        const scanIdx = Math.min(
-          primaryPoints.length - 1,
-          Math.max(0, Math.round(scanU * (primaryPoints.length - 1))),
-        );
-        const dotX = scanU * cssWidth;
-        const dotY = primaryPoints[scanIdx];
-        ctx.save();
-        ctx.fillStyle = '#D8FFE3';
-        if (state.crtEffectsEnabled) {
-          ctx.shadowBlur = 10;
-          ctx.shadowColor = '#33FF66';
+        if (!staticFrame) {
+          const scanU = (t * 0.28) % 1;
+          const scanIdx = Math.min(
+            primaryPoints.length - 1,
+            Math.max(0, Math.round(scanU * (primaryPoints.length - 1))),
+          );
+          const dotX = scanU * cssWidth;
+          const dotY = primaryPoints[scanIdx];
+          ctx.save();
+          ctx.fillStyle = palette.dotFill;
+          if (state.crtEffectsEnabled) {
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = palette.mainStroke;
+          }
+          ctx.beginPath();
+          ctx.arc(dotX, dotY, state.variant === 'compact' ? 2 : 2.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
         }
-        ctx.beginPath();
-        ctx.arc(dotX, dotY, state.variant === 'compact' ? 2 : 2.6, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
       } else {
-        // Quiet 60Hz baseline hum
         strokeTrace(
           primaryPoints,
-          state.mode === 'pause' ? 'rgba(82, 184, 114, 0.72)' : 'rgba(78, 138, 98, 0.6)',
+          state.mode === 'pause' ? palette.idlePause : palette.idleStop,
           1.4,
           state.crtEffectsEnabled ? 5 : 0,
-          'rgba(51, 255, 102, 0.25)',
+          palette.bloomShadow,
         );
       }
 
-      drawHudLabels();
+      drawHudLabels(elapsedSec);
     };
 
     const stopLoop = () => {
@@ -532,7 +645,7 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
       if (reducedMotion) return false;
       if (typeof document !== 'undefined' && document.hidden) return false;
       const state = liveRef.current;
-      // When idle and CRT effects are disabled, render crisp static baseline without spinning rAF
+      if (state.paused) return false;
       if (state.mode !== 'play' && !state.crtEffectsEnabled) return false;
       return true;
     };
@@ -544,14 +657,13 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
       }
 
       const state = liveRef.current;
-      // Throttle idle baseline hum to ~20fps; run active playback smoothly at display rate (up to 60fps)
       const minDeltaMs = state.mode === 'play' ? 16 : 50;
       const deltaMs = lastFrameMs > 0 ? Math.min(100, nowMs - lastFrameMs) : minDeltaMs;
 
       if (deltaMs >= minDeltaMs || lastFrameMs === 0) {
         lastFrameMs = nowMs;
         phaseClock += deltaMs / 1000;
-        renderFrame(phaseClock, true);
+        renderFrame(phaseClock, true, false);
       }
 
       rafId = requestAnimationFrame(tick);
@@ -566,23 +678,20 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
       } else {
         stopLoop();
         trailHistory = [];
-        // Crisp static trace snapshot (deterministic using elapsedTime)
-        renderFrame(liveRef.current.elapsedTime * 0.5, false);
+        // True static snapshot — deterministic per track/mode, zero periodic redraw jitter
+        renderFrame(1.25, false, true);
       }
     };
 
     redrawStaticRef.current = () => {
-      if (!shouldAnimate()) {
-        renderFrame(liveRef.current.elapsedTime * 0.5, false);
+      if (!shouldAnimate() && !liveRef.current.paused) {
+        renderFrame(1.25, false, true);
       }
     };
 
     resizeCanvas();
     if (canvas.width > 0 && canvas.height > 0) {
-      renderFrame(
-        shouldAnimate() ? phaseClock : liveRef.current.elapsedTime * 0.5,
-        false,
-      );
+      renderFrame(shouldAnimate() ? phaseClock : 1.25, false, !shouldAnimate());
     }
     syncLoopState();
 
@@ -590,10 +699,7 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
         if (resizeCanvas()) {
-          renderFrame(
-            shouldAnimate() ? phaseClock : liveRef.current.elapsedTime * 0.5,
-            false,
-          );
+          renderFrame(shouldAnimate() ? phaseClock : 1.25, false, !shouldAnimate());
         }
       });
       resizeObserver.observe(container);
@@ -615,12 +721,12 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
         document.removeEventListener('visibilitychange', onVisibilityChange);
       }
     };
-  }, [reducedMotion, mode, crtEffectsEnabled, variant]);
+  }, [reducedMotion, mode, crtEffectsEnabled, activePhosphor, paused, variant]);
 
-  // Refresh static snapshot when telemetry props change while rAF is paused (e.g. reduced motion)
+  // Refresh static frame ONLY when real track/gain/codec metadata changes (NEVER on 4 Hz elapsedTime!)
   useEffect(() => {
     redrawStaticRef.current?.();
-  }, [elapsedTime, duration, volume, muted, trackId, sampleRate, bitrate, codec]);
+  }, [duration, volume, muted, trackId, sampleRate, bitrate, codec, activePhosphor]);
 
   const ariaLabel =
     mode === 'play'
@@ -636,7 +742,7 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
       ref={containerRef}
       role="img"
       aria-label={ariaLabel}
-      className={`relative w-full overflow-hidden rounded-[3px] border border-[#1C5C31] bg-[#020804] shadow-[inset_0_0_24px_rgba(0,0,0,0.85)] ${VARIANT_HEIGHT_CLASS[variant]} ${className}`.trim()}
+      className={`relative w-full overflow-hidden rounded-[3px] border border-p39-border bg-crt-void shadow-[inset_0_0_24px_rgba(0,0,0,0.85)] ${VARIANT_HEIGHT_CLASS[variant]} ${className}`.trim()}
     >
       <canvas
         ref={canvasRef}

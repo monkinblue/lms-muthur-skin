@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Database,
   Moon,
@@ -6,13 +6,15 @@ import {
   RefreshCw,
   Send,
   Server,
+  Sliders,
   Square,
   Terminal,
   Trash2,
 } from 'lucide-react';
 import { ConfirmDialog } from '@/components/deck';
 import { formatLibraryDuration, formatSleepCountdown } from '@/lms/seekInterpolation';
-import { useLms } from '@/state';
+import type { CliHistoryEntry, PlayerAudioPrefs } from '@/lms/types';
+import { useLms, useSleepCountdown } from '@/state';
 
 const CLI_MACROS: string[] = [
   'status 0 10',
@@ -26,10 +28,65 @@ const CLI_MACROS: string[] = [
 
 const SLEEP_PRESETS_MIN = [15, 30, 45, 60, 90];
 
+const TRANSITION_TYPES: Array<{ value: 0 | 1 | 2 | 3 | 4; label: string }> = [
+  { value: 0, label: '0 // NONE (GAPLESS)' },
+  { value: 1, label: '1 // CROSSFADE' },
+  { value: 2, label: '2 // FADE IN' },
+  { value: 3, label: '3 // FADE OUT' },
+  { value: 4, label: '4 // FADE IN & OUT' },
+];
+
+const REPLAY_GAIN_MODES: Array<{ value: 0 | 1 | 2 | 3; label: string }> = [
+  { value: 0, label: '0 // OFF (UNITY)' },
+  { value: 1, label: '1 // TRACK GAIN' },
+  { value: 2, label: '2 // ALBUM GAIN' },
+  { value: 3, label: '3 // SMART GAIN' },
+];
+
 function formatClockTime(ts: number): string {
   const d = new Date(ts);
   return d.toTimeString().slice(0, 8);
 }
+
+/**
+ * Memoized CLI transcript row so typing in the CLI input never re-runs
+ * `JSON.stringify(entry.result, null, 2)` across 100+ history entries.
+ */
+const CliHistoryRow = React.memo<{ entry: CliHistoryEntry }>(({ entry }) => {
+  const formattedJson = useMemo(
+    () => (entry.ok ? JSON.stringify(entry.result, null, 2) : ''),
+    [entry.ok, entry.result],
+  );
+
+  return (
+    <div className="space-y-1 border-b border-p39-border/40 pb-2.5 last:border-b-0">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
+        <span className="tabular-nums text-p39-muted">[{formatClockTime(entry.timestamp)}]</span>
+        <span className="font-semibold text-[#4CEEFF]">
+          {entry.playerId ? entry.playerId : 'SERVER'}
+        </span>
+        <span className="font-semibold text-p39-primary">&gt; {entry.rawInput}</span>
+        <span
+          className={`ml-auto font-semibold tabular-nums ${
+            entry.ok ? 'text-p39-primary' : 'text-[#FF6247]'
+          }`}
+        >
+          {entry.ok ? 'OK' : 'ERR'} · {entry.durationMs}ms
+        </span>
+      </div>
+      {entry.ok ? (
+        <pre className="muthur-scroll max-h-48 overflow-auto border-l-2 border-p39-border bg-crt-panel p-2 text-[11px] leading-snug text-p39-bright">
+          {formattedJson}
+        </pre>
+      ) : (
+        <div className="border-l-2 border-[#FF3318] bg-[#400C08]/70 px-2 py-1 text-[11px] text-[#FF8A75]">
+          {entry.error}
+        </div>
+      )}
+    </div>
+  );
+});
+CliHistoryRow.displayName = 'CliHistoryRow';
 
 export const TerminalOpsView: React.FC = () => {
   const {
@@ -38,6 +95,7 @@ export const TerminalOpsView: React.FC = () => {
     activePlayer,
     status,
     cliHistory,
+    cliCommandHistory,
     statusLogs,
     executeCli,
     clearCliHistory,
@@ -46,15 +104,28 @@ export const TerminalOpsView: React.FC = () => {
     abortRescan,
     setSleepTimer,
     setPower,
+    renamePlayer,
+    getPlayerAudioPrefs,
+    setPlayerAudioPrefs,
+    pushLog,
+    triggerFoley,
   } = useLms();
 
   const [commandInput, setCommandInput] = useState<string>('');
   const [executing, setExecuting] = useState<boolean>(false);
-  const [sentCommands, setSentCommands] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState<number>(-1);
   const [customSleepMin, setCustomSleepMin] = useState<string>('20');
   const [confirmWipeOpen, setConfirmWipeOpen] = useState<boolean>(false);
-  const [sleepTickSec, setSleepTickSec] = useState<number>(0);
+
+  // Unit Calibration state (renamePlayer + all 5 PlayerAudioPrefs controls)
+  const [renameDraft, setRenameDraft] = useState<string>('');
+  const [renaming, setRenaming] = useState<boolean>(false);
+  const [audioPrefs, setAudioPrefs] = useState<PlayerAudioPrefs | null>(null);
+  const [prefsLoading, setPrefsLoading] = useState<boolean>(false);
+  const [prefsSaving, setPrefsSaving] = useState<boolean>(false);
+  const prefsSeqRef = useRef<number>(0);
+
+  const sleepTickSec = useSleepCountdown(status?.sleepRemainingSec, status?.updatedAt, true);
 
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -63,27 +134,74 @@ export const TerminalOpsView: React.FC = () => {
     transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [cliHistory.length]);
 
+  // Sync Unit Calibration controls when activePlayer changes
   useEffect(() => {
-    const baseSleep = status?.sleepRemainingSec ?? 0;
-    const baseUpdatedAt = status?.updatedAt ?? Date.now();
-    if (baseSleep <= 0) {
-      setSleepTickSec(0);
+    setRenameDraft(activePlayer?.name ?? '');
+    if (!activePlayer) {
+      setAudioPrefs(null);
       return;
     }
-    const compute = () => {
-      const elapsed = Math.max(0, Math.floor((Date.now() - baseUpdatedAt) / 1000));
-      return Math.max(0, Math.round(baseSleep) - elapsed);
-    };
-    setSleepTickSec(compute());
-    const timer = window.setInterval(() => setSleepTickSec(compute()), 1000);
-    return () => window.clearInterval(timer);
-  }, [status?.sleepRemainingSec, status?.updatedAt]);
+    const seq = ++prefsSeqRef.current;
+    setPrefsLoading(true);
+    void getPlayerAudioPrefs(activePlayer.id)
+      .then((prefs) => {
+        if (seq === prefsSeqRef.current) {
+          setAudioPrefs(prefs);
+        }
+      })
+      .catch((err) => {
+        if (seq === prefsSeqRef.current) {
+          pushLog(
+            'warn',
+            'AUDIO',
+            `Could not read player audio prefs: ${err instanceof Error ? err.message : String(err)}`,
+            { toast: false },
+          );
+        }
+      })
+      .finally(() => {
+        if (seq === prefsSeqRef.current) {
+          setPrefsLoading(false);
+        }
+      });
+  }, [activePlayer?.id, activePlayer?.name, getPlayerAudioPrefs, pushLog]);
+
+  const handleRenameSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activePlayer || !renameDraft.trim() || renaming) return;
+    triggerFoley('confirm');
+    setRenaming(true);
+    try {
+      await renamePlayer(activePlayer.id, renameDraft.trim());
+    } finally {
+      setRenaming(false);
+    }
+  };
+
+  const handleAudioPrefChange = async (patch: Partial<PlayerAudioPrefs>) => {
+    if (!activePlayer || prefsSaving) return;
+    triggerFoley('keypress');
+    setAudioPrefs((prev) => (prev ? { ...prev, ...patch } : prev));
+    setPrefsSaving(true);
+    try {
+      const updated = await setPlayerAudioPrefs(patch, activePlayer.id);
+      setAudioPrefs(updated);
+    } catch (err) {
+      pushLog(
+        'error',
+        'AUDIO',
+        `Calibration update failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setPrefsSaving(false);
+    }
+  };
 
   const runCliCommand = async (raw: string) => {
     const trimmed = raw.trim();
     if (!trimmed || executing) return;
+    triggerFoley('keypress');
     setExecuting(true);
-    setSentCommands((prev) => [trimmed, ...prev.filter((c) => c !== trimmed)].slice(0, 60));
     setHistoryIdx(-1);
     setCommandInput('');
     try {
@@ -96,13 +214,13 @@ export const TerminalOpsView: React.FC = () => {
 
   const handleCliKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowUp') {
-      if (sentCommands.length === 0) return;
+      if (cliCommandHistory.length === 0) return;
       e.preventDefault();
-      const nextIdx = Math.min(sentCommands.length - 1, historyIdx + 1);
+      const nextIdx = Math.min(cliCommandHistory.length - 1, historyIdx + 1);
       setHistoryIdx(nextIdx);
-      setCommandInput(sentCommands[nextIdx]);
+      setCommandInput(cliCommandHistory[nextIdx]);
     } else if (e.key === 'ArrowDown') {
-      if (sentCommands.length === 0) return;
+      if (cliCommandHistory.length === 0) return;
       e.preventDefault();
       if (historyIdx <= 0) {
         setHistoryIdx(-1);
@@ -110,7 +228,7 @@ export const TerminalOpsView: React.FC = () => {
       } else {
         const nextIdx = historyIdx - 1;
         setHistoryIdx(nextIdx);
-        setCommandInput(sentCommands[nextIdx]);
+        setCommandInput(cliCommandHistory[nextIdx]);
       }
     }
   };
@@ -119,6 +237,7 @@ export const TerminalOpsView: React.FC = () => {
     e.preventDefault();
     const mins = Number(customSleepMin);
     if (!Number.isFinite(mins) || mins <= 0) return;
+    triggerFoley('confirm');
     void setSleepTimer(Math.round(mins * 60));
   };
 
@@ -133,14 +252,14 @@ export const TerminalOpsView: React.FC = () => {
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         {/* Server & Library Scanner Utilities */}
         <section className="muthur-panel space-y-3 p-4" aria-label="Server and Library Utilities">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1C5C31]/60 pb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-p39-border/60 pb-2">
             <div className="flex items-center gap-2">
-              <Server className="h-4 w-4 text-[#33FF66]" aria-hidden={true} />
-              <h1 className="font-display text-sm font-bold tracking-[0.16em] text-[#33FF66] uppercase">
+              <Server className="h-4 w-4 text-p39-primary" aria-hidden={true} />
+              <h1 className="font-display text-sm font-bold tracking-[0.16em] text-p39-primary uppercase">
                 LYRION SERVER &amp; LIBRARY TELEMETRY
               </h1>
             </div>
-            <span className="text-[11px] tabular-nums text-[#52B872]">
+            <span className="text-[11px] tabular-nums text-p39-secondary">
               {serverStatus
                 ? `${serverStatus.serverName} // v${serverStatus.serverVersion || '?'}`
                 : 'SERVER UNLINKED'}
@@ -175,10 +294,13 @@ export const TerminalOpsView: React.FC = () => {
           </dl>
 
           {/* Rescan Controls */}
-          <div className="flex flex-wrap items-center gap-2 border-t border-[#1C5C31]/60 pt-3">
+          <div className="flex flex-wrap items-center gap-2 border-t border-p39-border/60 pt-3">
             <button
               type="button"
-              onClick={() => void triggerRescan('rescan')}
+              onClick={() => {
+                triggerFoley('confirm');
+                void triggerRescan('rescan');
+              }}
               className="muthur-btn muthur-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold uppercase"
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden={true} />
@@ -197,7 +319,10 @@ export const TerminalOpsView: React.FC = () => {
             {isScanning && (
               <button
                 type="button"
-                onClick={() => void abortRescan()}
+                onClick={() => {
+                  triggerFoley('alert');
+                  void abortRescan();
+                }}
                 className="muthur-btn muthur-btn-amber inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold uppercase"
               >
                 <Square className="h-3.5 w-3.5" aria-hidden={true} />
@@ -234,7 +359,7 @@ export const TerminalOpsView: React.FC = () => {
                             : `${Math.round(step.progress)}%`}
                         </span>
                       </div>
-                      <div className="h-1.5 w-full overflow-hidden border border-[#FFB000]/50 bg-[#030805]">
+                      <div className="h-1.5 w-full overflow-hidden border border-[#FFB000]/50 bg-crt-bg">
                         <div
                           className="h-full bg-[#FFB000]"
                           style={{ width: `${Math.min(100, Math.max(0, step.progress))}%` }}
@@ -253,28 +378,31 @@ export const TerminalOpsView: React.FC = () => {
         </section>
 
         {/* Active Player Sleep Timer & Power */}
-        <section className="muthur-panel flex flex-col justify-between gap-3 p-4" aria-label="Player Sleep Timer and Power">
+        <section
+          className="muthur-panel flex flex-col justify-between gap-3 p-4"
+          aria-label="Player Sleep Timer and Power"
+        >
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1C5C31]/60 pb-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-p39-border/60 pb-2">
               <div className="flex items-center gap-2">
                 <Moon className="h-4 w-4 text-[#FFB000]" aria-hidden={true} />
-                <h2 className="font-display text-sm font-bold tracking-[0.16em] text-[#33FF66] uppercase">
+                <h2 className="font-display text-sm font-bold tracking-[0.16em] text-p39-primary uppercase">
                   SLEEP TIMER &amp; POWER
                 </h2>
               </div>
-              <span className="truncate text-[11px] text-[#52B872]">
+              <span className="truncate text-[11px] text-p39-secondary">
                 {activePlayer?.name ?? 'NO PLAYER'}
               </span>
             </div>
 
             {/* Power Status + Sleep Countdown */}
             <div className="grid grid-cols-2 gap-2 text-xs">
-              <div className="flex items-center justify-between border border-[#1C5C31]/70 bg-[#030805] px-3 py-2">
+              <div className="flex items-center justify-between border border-p39-border/70 bg-crt-bg px-3 py-2">
                 <div>
-                  <div className="text-[10px] tracking-widest text-[#4E8A62] uppercase">
+                  <div className="text-[10px] tracking-widest text-p39-muted uppercase">
                     UNIT POWER
                   </div>
-                  <div className="mt-0.5 font-semibold text-[#9EF7B8]">
+                  <div className="mt-0.5 font-semibold text-p39-bright">
                     {activePlayer ? (activePlayer.power ? 'ONLINE' : 'STANDBY') : '---'}
                   </div>
                 </div>
@@ -282,6 +410,7 @@ export const TerminalOpsView: React.FC = () => {
                   type="button"
                   disabled={!activePlayer}
                   onClick={() => {
+                    triggerFoley('relay');
                     if (activePlayer) void setPower(!activePlayer.power);
                   }}
                   aria-label="Toggle active player power"
@@ -294,13 +423,13 @@ export const TerminalOpsView: React.FC = () => {
                 </button>
               </div>
 
-              <div className="border border-[#1C5C31]/70 bg-[#030805] px-3 py-2">
-                <div className="text-[10px] tracking-widest text-[#4E8A62] uppercase">
+              <div className="border border-p39-border/70 bg-crt-bg px-3 py-2">
+                <div className="text-[10px] tracking-widest text-p39-muted uppercase">
                   SLEEP COUNTDOWN
                 </div>
                 <div
                   className={`mt-0.5 font-display text-base font-bold tabular-nums ${
-                    sleepTickSec > 0 ? 'text-[#FFB000]' : 'text-[#52B872]'
+                    sleepTickSec > 0 ? 'text-[#FFB000]' : 'text-p39-secondary'
                   }`}
                 >
                   {formatSleepCountdown(sleepTickSec)}
@@ -310,7 +439,7 @@ export const TerminalOpsView: React.FC = () => {
 
             {/* Sleep Quick Preset Chips */}
             <div className="space-y-1.5">
-              <div className="text-[10px] font-semibold tracking-wider text-[#52B872] uppercase">
+              <div className="text-[10px] font-semibold tracking-wider text-p39-secondary uppercase">
                 ARM SLEEP TIMER
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -319,7 +448,10 @@ export const TerminalOpsView: React.FC = () => {
                     key={mins}
                     type="button"
                     disabled={!activePlayer}
-                    onClick={() => void setSleepTimer(mins * 60)}
+                    onClick={() => {
+                      triggerFoley('confirm');
+                      void setSleepTimer(mins * 60);
+                    }}
                     className="muthur-btn muthur-btn-ghost px-2.5 py-1.5 text-xs font-semibold tabular-nums uppercase"
                   >
                     {mins}M
@@ -328,7 +460,10 @@ export const TerminalOpsView: React.FC = () => {
                 <button
                   type="button"
                   disabled={!activePlayer || sleepTickSec <= 0}
-                  onClick={() => void setSleepTimer(0)}
+                  onClick={() => {
+                    triggerFoley('keypress');
+                    void setSleepTimer(0);
+                  }}
                   className="muthur-btn muthur-btn-danger px-2.5 py-1.5 text-xs font-semibold uppercase"
                 >
                   [CANCEL SLEEP]
@@ -351,7 +486,7 @@ export const TerminalOpsView: React.FC = () => {
                 disabled={!activePlayer}
                 className="muthur-input w-24 px-2.5 py-1.5 text-xs tabular-nums"
               />
-              <span className="text-xs text-[#52B872]">MINUTES</span>
+              <span className="text-xs text-p39-secondary">MINUTES</span>
               <button
                 type="submit"
                 disabled={!activePlayer}
@@ -364,18 +499,236 @@ export const TerminalOpsView: React.FC = () => {
         </section>
       </div>
 
+      {/* UNIT CALIBRATION Panel (PlayerAudioPrefs all 5 controls + renamePlayer) */}
+      <section className="muthur-panel space-y-3 p-4" aria-label="Unit Calibration and Audio Preferences">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-p39-border/60 pb-2">
+          <div className="flex items-center gap-2">
+            <Sliders className="h-4 w-4 text-p39-primary" aria-hidden={true} />
+            <h2 className="font-display text-sm font-bold tracking-[0.16em] text-p39-primary uppercase">
+              UNIT CALIBRATION // AUDIO DSP &amp; DESIGNATION
+            </h2>
+          </div>
+          <span className="text-[11px] text-p39-secondary">
+            {activePlayer
+              ? `${activePlayer.name} (${activePlayer.modelName || activePlayer.model})`
+              : 'NO ACTIVE UNIT'}
+          </span>
+        </div>
+
+        {!activePlayer ? (
+          <div className="border border-dashed border-p39-border/60 bg-crt-bg px-4 py-6 text-center text-xs text-p39-secondary">
+            Select an online LMS player to calibrate audio DSP settings and unit designation.
+          </div>
+        ) : (
+          <div className="space-y-3 text-xs">
+            {/* Rename Unit Form */}
+            <form
+              onSubmit={(e) => void handleRenameSubmit(e)}
+              className="flex flex-wrap items-end gap-2 border border-p39-border/60 bg-crt-bg p-3"
+            >
+              <div className="flex min-w-[12rem] flex-1 flex-col gap-1">
+                <label
+                  htmlFor="muthur-unit-rename"
+                  className="text-[10px] font-semibold tracking-wider text-p39-secondary uppercase"
+                >
+                  UNIT DESIGNATION (PLAYER NAME)
+                </label>
+                <input
+                  id="muthur-unit-rename"
+                  type="text"
+                  value={renameDraft}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  disabled={renaming}
+                  className="muthur-input px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={
+                  renaming ||
+                  !renameDraft.trim() ||
+                  renameDraft.trim() === activePlayer.name
+                }
+                className="muthur-btn muthur-btn-primary px-3.5 py-1.5 text-xs font-semibold uppercase"
+              >
+                {renaming ? 'SAVING...' : '[RENAME UNIT]'}
+              </button>
+            </form>
+
+            {/* All 5 LMS PlayerAudioPrefs Controls */}
+            {prefsLoading && !audioPrefs ? (
+              <div className="py-4 text-center text-xs tracking-widest text-p39-primary uppercase">
+                READING UNIT DSP PARAMETERS...
+              </div>
+            ) : audioPrefs ? (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {/* 1. Transition Type */}
+                <div className="flex flex-col gap-1.5 border border-p39-border/60 bg-crt-bg p-3">
+                  <label
+                    htmlFor="muthur-pref-transition-type"
+                    className="text-[10px] font-semibold tracking-wider text-p39-secondary uppercase"
+                  >
+                    TRANSITION MODE
+                  </label>
+                  <select
+                    id="muthur-pref-transition-type"
+                    value={audioPrefs.transitionType}
+                    disabled={prefsSaving}
+                    onChange={(e) =>
+                      void handleAudioPrefChange({
+                        transitionType: Number(e.target.value) as PlayerAudioPrefs['transitionType'],
+                      })
+                    }
+                    className="muthur-input py-1.5 pr-6 pl-2 text-xs font-semibold"
+                  >
+                    {TRANSITION_TYPES.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* 2. Transition Duration */}
+                <div className="flex flex-col gap-1.5 border border-p39-border/60 bg-crt-bg p-3">
+                  <div className="flex items-center justify-between text-[10px] font-semibold tracking-wider uppercase">
+                    <label htmlFor="muthur-pref-transition-dur" className="text-p39-secondary">
+                      TRANSITION DURATION
+                    </label>
+                    <span className="tabular-nums text-p39-bright">
+                      {audioPrefs.transitionDuration}S
+                    </span>
+                  </div>
+                  <input
+                    id="muthur-pref-transition-dur"
+                    type="range"
+                    min={0}
+                    max={30}
+                    step={1}
+                    value={audioPrefs.transitionDuration}
+                    disabled={prefsSaving}
+                    onChange={(e) =>
+                      setAudioPrefs((prev) =>
+                        prev ? { ...prev, transitionDuration: Number(e.target.value) } : prev,
+                      )
+                    }
+                    onPointerUp={(e) =>
+                      void handleAudioPrefChange({
+                        transitionDuration: Number((e.target as HTMLInputElement).value),
+                      })
+                    }
+                    onBlur={(e) =>
+                      void handleAudioPrefChange({
+                        transitionDuration: Number(e.target.value),
+                      })
+                    }
+                    style={
+                      {
+                        '--slider-progress': `${Math.round((audioPrefs.transitionDuration / 30) * 100)}%`,
+                      } as React.CSSProperties
+                    }
+                    className="muthur-range"
+                  />
+                </div>
+
+                {/* 3. ReplayGain Mode */}
+                <div className="flex flex-col gap-1.5 border border-p39-border/60 bg-crt-bg p-3">
+                  <label
+                    htmlFor="muthur-pref-replaygain"
+                    className="text-[10px] font-semibold tracking-wider text-p39-secondary uppercase"
+                  >
+                    REPLAYGAIN LEVELING
+                  </label>
+                  <select
+                    id="muthur-pref-replaygain"
+                    value={audioPrefs.replayGainMode}
+                    disabled={prefsSaving}
+                    onChange={(e) =>
+                      void handleAudioPrefChange({
+                        replayGainMode: Number(e.target.value) as PlayerAudioPrefs['replayGainMode'],
+                      })
+                    }
+                    className="muthur-input py-1.5 pr-6 pl-2 text-xs font-semibold"
+                  >
+                    {REPLAY_GAIN_MODES.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* 4. Sync Volume */}
+                <div className="flex items-center justify-between gap-2 border border-p39-border/60 bg-crt-bg p-3">
+                  <div className="min-w-0">
+                    <div className="font-semibold tracking-wider text-p39-bright uppercase">
+                      SYNC VOLUME LOCK
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-p39-secondary">
+                      Mirror volume changes across synced LMS peers.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={audioPrefs.syncVolume}
+                    disabled={prefsSaving}
+                    onClick={() =>
+                      void handleAudioPrefChange({ syncVolume: !audioPrefs.syncVolume })
+                    }
+                    className={`muthur-btn shrink-0 px-2.5 py-1 text-[11px] font-semibold uppercase ${
+                      audioPrefs.syncVolume ? 'muthur-btn-primary' : 'muthur-btn-ghost'
+                    }`}
+                  >
+                    {audioPrefs.syncVolume ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+
+                {/* 5. Digital Volume Control */}
+                <div className="flex items-center justify-between gap-2 border border-p39-border/60 bg-crt-bg p-3 md:col-span-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold tracking-wider text-p39-bright uppercase">
+                      DIGITAL VOLUME ATTENUATION
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-p39-secondary">
+                      Enable software volume attenuation (disable for fixed 100% bit-perfect DAC output).
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={audioPrefs.digitalVolumeControl}
+                    disabled={prefsSaving}
+                    onClick={() =>
+                      void handleAudioPrefChange({
+                        digitalVolumeControl: !audioPrefs.digitalVolumeControl,
+                      })
+                    }
+                    className={`muthur-btn shrink-0 px-2.5 py-1 text-[11px] font-semibold uppercase ${
+                      audioPrefs.digitalVolumeControl ? 'muthur-btn-primary' : 'muthur-btn-ghost'
+                    }`}
+                  >
+                    {audioPrefs.digitalVolumeControl ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        )}
+      </section>
+
       {/* Live MU-TH-UR CLI / JSON-RPC Console */}
       <section className="muthur-panel space-y-3 p-4" aria-label="MU-TH-UR JSON-RPC CLI Console">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1C5C31]/60 pb-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-p39-border/60 pb-2">
           <div className="flex items-center gap-2">
-            <Terminal className="h-4 w-4 text-[#33FF66]" aria-hidden={true} />
-            <h2 className="font-display text-sm font-bold tracking-[0.16em] text-[#33FF66] uppercase">
+            <Terminal className="h-4 w-4 text-p39-primary" aria-hidden={true} />
+            <h2 className="font-display text-sm font-bold tracking-[0.16em] text-p39-primary uppercase">
               MU-TH-UR CLI // LIVE JSON-RPC CONSOLE
             </h2>
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="hidden text-[11px] text-[#52B872] sm:inline">
+            <span className="hidden text-[11px] text-p39-secondary sm:inline">
               TARGET: {activePlayer?.name ?? 'SERVER'} (PREFIX `-` OR `@server` FOR SERVER)
             </span>
             <button
@@ -391,7 +744,11 @@ export const TerminalOpsView: React.FC = () => {
         </div>
 
         {/* Quick Telemetry Macro Chips */}
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="CLI telemetry macros">
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          role="group"
+          aria-label="CLI telemetry macros"
+        >
           {CLI_MACROS.map((macro) => (
             <button
               key={macro}
@@ -405,51 +762,20 @@ export const TerminalOpsView: React.FC = () => {
           ))}
         </div>
 
-        {/* Scrollable Transcript */}
-        <div className="muthur-scroll h-72 space-y-2.5 border border-[#1C5C31] bg-[#030A05] p-3 font-mono text-xs">
+        {/* Scrollable Transcript (memoized JSON formatting) */}
+        <div className="muthur-scroll h-72 space-y-2.5 border border-p39-border bg-crt-void p-3 font-mono text-xs">
           {cliHistory.length === 0 ? (
-            <div className="space-y-1 text-[#52B872]">
+            <div className="space-y-1 text-p39-secondary">
               <div>MU-TH-UR 6000 // INTERFACE 2037 READY FOR DIRECT JSON-RPC INPUT.</div>
               <div>
                 Click a telemetry macro above or type any LMS CLI command (e.g.{' '}
-                <code className="text-[#33FF66]">status 0 10</code>,{' '}
-                <code className="text-[#33FF66]">mixer volume 60</code>,{' '}
-                <code className="text-[#33FF66]">- serverstatus 0 10</code>). Use ↑/↓ for history.
+                <code className="text-p39-primary">status 0 10</code>,{' '}
+                <code className="text-p39-primary">mixer volume 60</code>,{' '}
+                <code className="text-p39-primary">- serverstatus 0 10</code>). Use ↑/↓ for persistent history.
               </div>
             </div>
           ) : (
-            cliHistory.map((entry) => (
-              <div
-                key={entry.id}
-                className="space-y-1 border-b border-[#1C5C31]/40 pb-2.5 last:border-b-0"
-              >
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
-                  <span className="tabular-nums text-[#4E8A62]">
-                    [{formatClockTime(entry.timestamp)}]
-                  </span>
-                  <span className="font-semibold text-[#4CEEFF]">
-                    {entry.playerId ? entry.playerId : 'SERVER'}
-                  </span>
-                  <span className="font-semibold text-[#33FF66]">&gt; {entry.rawInput}</span>
-                  <span
-                    className={`ml-auto font-semibold tabular-nums ${
-                      entry.ok ? 'text-[#33FF66]' : 'text-[#FF6247]'
-                    }`}
-                  >
-                    {entry.ok ? 'OK' : 'ERR'} · {entry.durationMs}ms
-                  </span>
-                </div>
-                {entry.ok ? (
-                  <pre className="muthur-scroll max-h-48 overflow-auto border-l-2 border-[#1C5C31] bg-[#050D08] p-2 text-[11px] leading-snug text-[#9EF7B8]">
-                    {JSON.stringify(entry.result, null, 2)}
-                  </pre>
-                ) : (
-                  <div className="border-l-2 border-[#FF3318] bg-[#400C08]/70 px-2 py-1 text-[11px] text-[#FF8A75]">
-                    {entry.error}
-                  </div>
-                )}
-              </div>
-            ))
+            cliHistory.map((entry) => <CliHistoryRow key={entry.id} entry={entry} />)
           )}
           <div ref={transcriptEndRef} />
         </div>
@@ -462,7 +788,10 @@ export const TerminalOpsView: React.FC = () => {
           }}
           className="flex items-center gap-2"
         >
-          <label htmlFor="muthur-cli-input" className="shrink-0 font-display text-xs font-bold text-[#33FF66]">
+          <label
+            htmlFor="muthur-cli-input"
+            className="shrink-0 font-display text-xs font-bold text-p39-primary"
+          >
             MU-TH-UR&gt;
           </label>
           <input
@@ -492,7 +821,7 @@ export const TerminalOpsView: React.FC = () => {
       {statusLogs.length > 0 && (
         <section className="muthur-panel space-y-2 p-4" aria-label="System Activity Log">
           <div className="flex items-center justify-between">
-            <h2 className="font-display text-xs font-bold tracking-[0.16em] text-[#52B872] uppercase">
+            <h2 className="font-display text-xs font-bold tracking-[0.16em] text-p39-secondary uppercase">
               TERMINAL EVENT LOG ({statusLogs.length})
             </h2>
             <button
@@ -503,10 +832,10 @@ export const TerminalOpsView: React.FC = () => {
               [CLEAR LOG]
             </button>
           </div>
-          <ul className="muthur-scroll max-h-36 space-y-1 border border-[#1C5C31]/60 bg-[#030805] p-2.5 font-mono text-[11px]">
+          <ul className="muthur-scroll max-h-36 space-y-1 border border-p39-border/60 bg-crt-bg p-2.5 font-mono text-[11px]">
             {[...statusLogs].reverse().map((log) => (
               <li key={log.id} className="flex items-start gap-2">
-                <span className="shrink-0 tabular-nums text-[#4E8A62]">
+                <span className="shrink-0 tabular-nums text-p39-muted">
                   {formatClockTime(log.timestamp)}
                 </span>
                 <span
@@ -516,13 +845,13 @@ export const TerminalOpsView: React.FC = () => {
                       : log.level === 'warn'
                         ? 'text-[#FFB000]'
                         : log.level === 'success'
-                          ? 'text-[#33FF66]'
-                          : 'text-[#52B872]'
+                          ? 'text-p39-primary'
+                          : 'text-p39-secondary'
                   }`}
                 >
                   [{log.source}]
                 </span>
-                <span className="break-words text-[#9EF7B8]">{log.message}</span>
+                <span className="break-words text-p39-bright">{log.message}</span>
               </li>
             ))}
           </ul>
@@ -538,6 +867,7 @@ export const TerminalOpsView: React.FC = () => {
         cancelLabel="CANCEL"
         tone="danger"
         onConfirm={() => {
+          triggerFoley('alert');
           setConfirmWipeOpen(false);
           void triggerRescan('wipecache');
         }}
@@ -548,9 +878,9 @@ export const TerminalOpsView: React.FC = () => {
 };
 
 const StatCard: React.FC<{ label: string; value: string }> = ({ label, value }) => (
-  <div className="border border-[#1C5C31]/60 bg-[#030805] px-3 py-2">
-    <dt className="text-[10px] tracking-widest text-[#4E8A62] uppercase">{label}</dt>
-    <dd className="mt-0.5 truncate font-display text-sm font-bold tabular-nums text-[#9EF7B8]">
+  <div className="border border-p39-border/60 bg-crt-bg px-3 py-2">
+    <dt className="text-[10px] tracking-widest text-p39-muted uppercase">{label}</dt>
+    <dd className="mt-0.5 truncate font-display text-sm font-bold tabular-nums text-p39-bright">
       {value}
     </dd>
   </div>

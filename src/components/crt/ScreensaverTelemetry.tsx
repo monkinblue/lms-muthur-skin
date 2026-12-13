@@ -6,20 +6,21 @@ import {
   formatRemainingTime,
   formatSleepCountdown,
 } from '@/lms/seekInterpolation';
-import { useLms } from '@/state';
+import { useLms, usePlaybackClock, useSleepCountdown } from '@/state';
 import { DataReelSpinner } from './DataReelSpinner';
 import { OscilloscopeCanvas } from './OscilloscopeCanvas';
 import { PhosphorArtwork } from './PhosphorArtwork';
 
 export interface ScreensaverTelemetryProps {
   active: boolean;
-  onDismiss: () => void;
+  onDismiss: (options?: { immediate?: boolean }) => void;
 }
 
 const POINTER_MOVE_GRACE_MS = 450;
 const POINTER_MOVE_THRESHOLD_PX = 12;
 const CLICK_GRACE_MS = 350;
 const KEY_GRACE_MS = 250;
+const GHOST_CLICK_SWALLOW_MS = 420;
 
 function formatClockTime(date: Date): string {
   const hh = String(date.getHours()).padStart(2, '0');
@@ -36,14 +37,27 @@ function formatClockDate(date: Date): string {
 }
 
 /**
+ * Prevents trailing touch/mouse click events from bleeding through to underlying
+ * Command Deck controls right after dismissing the full-screen screensaver.
+ */
+function swallowGhostClick(): void {
+  if (typeof window === 'undefined') return;
+  const interceptor = (ev: MouseEvent) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    ev.stopImmediatePropagation?.();
+  };
+  window.addEventListener('click', interceptor, { capture: true, once: true });
+  window.setTimeout(() => {
+    window.removeEventListener('click', interceptor, { capture: true });
+  }, GHOST_CLICK_SWALLOW_MS);
+}
+
+/**
  * Full-viewport read-only Ambient Live Display / Screensaver Mode.
- * Designed for across-the-room legibility on desktop monitors, tablets, and TVs:
- * oversized P39 phosphor oscilloscope, bold Now Playing typography, large cover art,
- * spinning mainframe tape reels, audio telemetry matrix, progress bar, live clock,
- * and multi-room sync matrix strip.
- *
- * Dismisses cleanly on pointer movement (>12px after a 450ms mount grace window),
- * click/tap, or keypress.
+ * - Reads `usePlaybackClock()` and 1 Hz `useSleepCountdown()` ticker.
+ * - Dismisses cleanly on pointer movement (>12px), wheel, tap/click (with ghost-click swallow),
+ *   or keypress (with instant `Escape` dismissal bypassing grace window).
  */
 export const ScreensaverTelemetry: React.FC<ScreensaverTelemetryProps> = ({
   active,
@@ -51,18 +65,19 @@ export const ScreensaverTelemetry: React.FC<ScreensaverTelemetryProps> = ({
 }) => {
   const {
     status,
-    elapsedTime,
     activePlayer,
     activeGroup,
     players,
     preferences,
     isDemoMode,
   } = useLms();
+  const { elapsedTime } = usePlaybackClock();
+  const sleepTickSec = useSleepCountdown(status?.sleepRemainingSec, status?.updatedAt, active);
 
   const [now, setNow] = useState<Date>(() => new Date());
   const mountedAtRef = useRef<number>(0);
   const pointerOriginRef = useRef<{ x: number; y: number } | null>(null);
-  const onDismissRef = useRef<() => void>(onDismiss);
+  const onDismissRef = useRef<(options?: { immediate?: boolean }) => void>(onDismiss);
   onDismissRef.current = onDismiss;
 
   // Live 1Hz system wall clock while screensaver is mounted
@@ -75,7 +90,7 @@ export const ScreensaverTelemetry: React.FC<ScreensaverTelemetryProps> = ({
     return () => clearInterval(interval);
   }, [active]);
 
-  // Dismissal listeners with 450ms pointer-move grace window & >12px threshold
+  // Dismissal listeners: pointermove (>12px), wheel, pointerdown (consumes ghost click), keydown (instant Escape)
   useEffect(() => {
     if (!active || typeof window === 'undefined') return;
 
@@ -97,39 +112,45 @@ export const ScreensaverTelemetry: React.FC<ScreensaverTelemetryProps> = ({
       }
     };
 
-    const handlePointerDown = () => {
+    const handleWheel = () => {
+      if (Date.now() - mountedAtRef.current < POINTER_MOVE_GRACE_MS) {
+        return;
+      }
+      onDismissRef.current();
+    };
+
+    const handlePointerDown = (event: PointerEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
       if (Date.now() - mountedAtRef.current < CLICK_GRACE_MS) {
         return;
       }
+      swallowGhostClick();
       onDismissRef.current();
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.repeat) return;
-      if (
-        event.key !== 'Escape' &&
-        Date.now() - mountedAtRef.current < KEY_GRACE_MS
-      ) {
+      const isEscape = event.key === 'Escape';
+      if (!isEscape && Date.now() - mountedAtRef.current < KEY_GRACE_MS) {
         return;
       }
-      if (
-        event.key === 'Escape' ||
-        event.key === ' ' ||
-        event.key === 'Enter'
-      ) {
+      if (isEscape || event.key === ' ' || event.key === 'Enter') {
         event.preventDefault();
         event.stopPropagation();
       }
-      onDismissRef.current();
+      onDismissRef.current({ immediate: isEscape });
     };
 
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
-    window.addEventListener('pointerdown', handlePointerDown, { passive: true });
+    window.addEventListener('wheel', handleWheel, { passive: true });
+    window.addEventListener('pointerdown', handlePointerDown, { capture: true });
     window.addEventListener('keydown', handleKeyDown, { capture: true });
 
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('wheel', handleWheel);
+      window.removeEventListener('pointerdown', handlePointerDown, { capture: true });
       window.removeEventListener('keydown', handleKeyDown, { capture: true });
     };
   }, [active]);
@@ -182,14 +203,11 @@ export const ScreensaverTelemetry: React.FC<ScreensaverTelemetryProps> = ({
           ? telemetry.codec
           : undefined;
 
-  const trackTitle =
-    track?.title || status?.currentTitle || 'NO ACTIVE AUDIO SIGNAL';
+  const trackTitle = track?.title || status?.currentTitle || 'NO ACTIVE AUDIO SIGNAL';
   const trackArtist =
     track?.artist || (track ? 'UNKNOWN ARTIST' : 'MU-TH-UR 6000 AUDIO SUBSYSTEM');
   const trackAlbumLine = track
-    ? [track.album, track.year ? String(track.year) : null]
-        .filter(Boolean)
-        .join(' // ')
+    ? [track.album, track.year ? String(track.year) : null].filter(Boolean).join(' // ')
     : activePlayer
       ? `${activePlayer.name} (${activePlayer.modelName || activePlayer.model})`
       : 'AWAITING PLAYER TELEMETRY';
@@ -204,7 +222,11 @@ export const ScreensaverTelemetry: React.FC<ScreensaverTelemetryProps> = ({
   return (
     <section
       aria-label="MU-TH-UR 6000 Live Telemetry Display"
-      className={`fixed inset-0 z-[55] grid grid-rows-[auto_minmax(0,1fr)_auto] h-[100dvh] w-full overflow-hidden bg-[#030805] text-[#33FF66] select-none ${
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      className={`fixed inset-0 z-[55] grid grid-rows-[auto_minmax(0,1fr)_auto] h-[100dvh] w-full overflow-hidden bg-crt-bg text-p39-primary select-none ${
         preferences.crtEffects ? 'muthur-crt-overlay-active' : ''
       }`.trim()}
     >
@@ -217,48 +239,42 @@ export const ScreensaverTelemetry: React.FC<ScreensaverTelemetryProps> = ({
       )}
 
       {/* Top Telemetry Bar */}
-      <header className="relative z-10 flex flex-wrap items-center justify-between gap-3 px-5 py-3 sm:px-8 sm:py-4 border-b border-[#1C5C31] bg-[#050D08]/90">
+      <header className="muthur-safe-top relative z-10 flex flex-wrap items-center justify-between gap-3 border-b border-p39-border bg-crt-panel/90 sm:px-8 sm:py-4">
         <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 min-w-0">
           <span
             aria-hidden="true"
             className={`inline-block w-2.5 h-2.5 rounded-full ${
               mode === 'play'
-                ? 'bg-[#33FF66] shadow-[0_0_10px_#33FF66]'
+                ? 'bg-p39-primary shadow-[0_0_10px_var(--p39-primary)]'
                 : mode === 'pause'
                   ? 'bg-[#FFB000] shadow-[0_0_8px_#FFB000]'
-                  : 'bg-[#4E8A62]'
+                  : 'bg-p39-muted'
             }`}
           />
-          <span className="muthur-display text-sm sm:text-base text-[#9EF7B8]">
+          <span className="muthur-display text-sm sm:text-base text-p39-bright">
             MU-TH-UR 6000 // LIVE TELEMETRY
           </span>
           <span
             className={`muthur-badge ${
-              mode === 'play'
-                ? ''
-                : mode === 'pause'
-                  ? 'muthur-badge-amber'
-                  : ''
+              mode === 'play' ? '' : mode === 'pause' ? 'muthur-badge-amber' : ''
             }`.trim()}
           >
             {modeBadgeLabel}
           </span>
-          {isDemoMode && (
-            <span className="muthur-badge muthur-badge-amber">SIMULATION</span>
-          )}
-          {status && status.sleepRemainingSec > 0 && (
+          {isDemoMode && <span className="muthur-badge muthur-badge-amber">SIMULATION</span>}
+          {sleepTickSec > 0 && (
             <span className="muthur-badge muthur-badge-amber muthur-tabular">
-              SLEEP {formatSleepCountdown(status.sleepRemainingSec)}
+              SLEEP {formatSleepCountdown(sleepTickSec)}
             </span>
           )}
         </div>
 
         <div className="flex items-center gap-4 sm:gap-5">
           <div className="text-right leading-tight">
-            <div className="muthur-display muthur-tabular text-xl sm:text-2xl lg:text-3xl text-[#9EF7B8] leading-none">
+            <div className="muthur-display muthur-tabular text-xl sm:text-2xl lg:text-3xl text-p39-bright leading-none">
               {formatClockTime(now)}
             </div>
-            <div className="muthur-display muthur-tabular text-[0.7rem] text-[#52B872] mt-0.5">
+            <div className="muthur-display muthur-tabular text-[0.7rem] text-p39-secondary mt-0.5">
               {formatClockDate(now)}
             </div>
           </div>
@@ -266,10 +282,11 @@ export const ScreensaverTelemetry: React.FC<ScreensaverTelemetryProps> = ({
           <button
             type="button"
             onClick={(e) => {
+              e.preventDefault();
               e.stopPropagation();
-              onDismiss();
+              onDismiss({ immediate: true });
             }}
-            className="muthur-btn muthur-btn-ghost text-xs border border-[#1C5C31]/80 hidden sm:inline-flex"
+            className="muthur-btn muthur-btn-ghost text-xs border border-p39-border/80 hidden sm:inline-flex"
           >
             RETURN TO DECK
           </button>
@@ -282,10 +299,12 @@ export const ScreensaverTelemetry: React.FC<ScreensaverTelemetryProps> = ({
         <div className="flex flex-row lg:flex-col items-center justify-center gap-4 sm:gap-6">
           <PhosphorArtwork
             src={track?.artworkUrl}
-            alt={track ? `${track.album || track.title} cover artwork` : 'MU-TH-UR audio vault emblem'}
+            alt={
+              track ? `${track.album || track.title} cover artwork` : 'MU-TH-UR audio vault emblem'
+            }
             phosphorTint={preferences.phosphorArt}
             showBadge={artBadge}
-            className="w-32 sm:w-48 lg:w-64 xl:w-72 shrink-0 shadow-[0_0_32px_rgba(51,255,102,0.12)]"
+            className="w-32 sm:w-48 lg:w-64 xl:w-72 shrink-0 shadow-[0_0_32px_var(--p39-tint)]"
           />
 
           <div className="hidden sm:flex flex-col items-center gap-1.5">
@@ -305,10 +324,10 @@ export const ScreensaverTelemetry: React.FC<ScreensaverTelemetryProps> = ({
         <div className="min-w-0 h-full max-h-[680px] flex flex-col justify-between gap-4 sm:gap-5">
           {/* Bold Track Identity */}
           <div className="min-w-0 space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2 text-xs muthur-display text-[#52B872]">
+            <div className="flex flex-wrap items-center gap-2 text-xs muthur-display text-p39-secondary">
               <span>ACTIVE CHANNEL</span>
               <span aria-hidden="true">//</span>
-              <span className="text-[#33FF66]">
+              <span className="text-p39-primary">
                 {activePlayer?.name || status?.playerName || 'UNASSIGNED UNIT'}
               </span>
               {status && status.playlistTracks > 0 && (
@@ -321,18 +340,16 @@ export const ScreensaverTelemetry: React.FC<ScreensaverTelemetryProps> = ({
               )}
             </div>
 
-            <h1 className="muthur-display text-2xl sm:text-4xl lg:text-5xl xl:text-[3.35rem] leading-[1.08] text-[#9EF7B8] line-clamp-2 break-words">
+            <h1 className="muthur-display text-2xl sm:text-4xl lg:text-5xl xl:text-[3.35rem] leading-[1.08] text-p39-bright line-clamp-2 break-words">
               {trackTitle}
             </h1>
 
-            <p className="text-base sm:text-xl lg:text-2xl font-medium text-[#33FF66] truncate">
+            <p className="text-base sm:text-xl lg:text-2xl font-medium text-p39-primary truncate">
               {trackArtist}
             </p>
 
             {trackAlbumLine && (
-              <p className="text-xs sm:text-base text-[#52B872] truncate">
-                {trackAlbumLine}
-              </p>
+              <p className="text-xs sm:text-base text-p39-secondary truncate">{trackAlbumLine}</p>
             )}
           </div>
 
@@ -340,13 +357,13 @@ export const ScreensaverTelemetry: React.FC<ScreensaverTelemetryProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
             <div className="muthur-panel px-3 py-2">
               <div className="muthur-label">CODEC</div>
-              <div className="muthur-display text-sm sm:text-base text-[#9EF7B8] truncate mt-0.5">
+              <div className="muthur-display text-sm sm:text-base text-p39-bright truncate mt-0.5">
                 {telemetry.codec}
               </div>
             </div>
             <div className="muthur-panel px-3 py-2">
               <div className="muthur-label">RESOLUTION</div>
-              <div className="muthur-display muthur-tabular text-sm sm:text-base text-[#33FF66] truncate mt-0.5">
+              <div className="muthur-display muthur-tabular text-sm sm:text-base text-p39-primary truncate mt-0.5">
                 {telemetry.bitDepthLabel !== '---' && telemetry.sampleRateLabel !== '---'
                   ? `${telemetry.bitDepthLabel} / ${telemetry.sampleRateLabel}`
                   : telemetry.sampleRateLabel !== '---'
@@ -356,7 +373,7 @@ export const ScreensaverTelemetry: React.FC<ScreensaverTelemetryProps> = ({
             </div>
             <div className="muthur-panel px-3 py-2">
               <div className="muthur-label">BITRATE</div>
-              <div className="muthur-display muthur-tabular text-sm sm:text-base text-[#33FF66] truncate mt-0.5">
+              <div className="muthur-display muthur-tabular text-sm sm:text-base text-p39-primary truncate mt-0.5">
                 {telemetry.bitrateLabel}
               </div>
             </div>
@@ -364,7 +381,7 @@ export const ScreensaverTelemetry: React.FC<ScreensaverTelemetryProps> = ({
               <div className="muthur-label">OUTPUT GAIN</div>
               <div
                 className={`muthur-display muthur-tabular text-sm sm:text-base truncate mt-0.5 ${
-                  muted ? 'text-[#FFB000]' : 'text-[#9EF7B8]'
+                  muted ? 'text-[#FFB000]' : 'text-p39-bright'
                 }`}
               >
                 {muted ? `MUTED (${Math.round(volume)}%)` : `${Math.round(volume)}%`}
@@ -372,10 +389,9 @@ export const ScreensaverTelemetry: React.FC<ScreensaverTelemetryProps> = ({
             </div>
           </div>
 
-          {/* Oversized Live P39 Phosphor Oscilloscope */}
+          {/* Oversized Live Phosphor Oscilloscope */}
           <OscilloscopeCanvas
             mode={mode}
-            elapsedTime={elapsedTime}
             duration={duration}
             volume={volume}
             muted={muted}
@@ -384,6 +400,7 @@ export const ScreensaverTelemetry: React.FC<ScreensaverTelemetryProps> = ({
             bitrate={track?.bitrate}
             codec={telemetry.codec !== '---' ? telemetry.codec : track?.type}
             crtEffectsEnabled={preferences.crtEffects}
+            phosphorProfile={preferences.phosphorProfile}
             variant="screensaver"
             className="flex-1 min-h-[130px] sm:min-h-[180px] lg:min-h-[220px]"
           />
@@ -391,13 +408,11 @@ export const ScreensaverTelemetry: React.FC<ScreensaverTelemetryProps> = ({
           {/* Clean Read-Only Progress Telemetry Bar */}
           <div className="space-y-1.5">
             <div className="flex items-baseline justify-between gap-4 muthur-display muthur-tabular">
-              <span className="text-lg sm:text-2xl text-[#9EF7B8]">
-                {elapsedLabel}
-              </span>
-              <span className="text-xs sm:text-sm text-[#52B872] tracking-[0.12em]">
+              <span className="text-lg sm:text-2xl text-p39-bright">{elapsedLabel}</span>
+              <span className="text-xs sm:text-sm text-p39-secondary tracking-[0.12em]">
                 {isLiveStream ? 'CONTINUOUS STREAM' : `${Math.round(progressPct)}% COMPLETE`}
               </span>
-              <span className="text-lg sm:text-2xl text-[#52B872]">
+              <span className="text-lg sm:text-2xl text-p39-secondary">
                 {isLiveStream ? 'LIVE' : `${remainingLabel} / ${totalLabel}`}
               </span>
             </div>
@@ -413,10 +428,10 @@ export const ScreensaverTelemetry: React.FC<ScreensaverTelemetryProps> = ({
                   ? `Live stream, elapsed ${elapsedLabel}`
                   : `${elapsedLabel} of ${totalLabel}`
               }
-              className="w-full h-3 bg-[#07160D] border border-[#2E8B4D] rounded-[2px] overflow-hidden p-[2px]"
+              className="w-full h-3 bg-crt-panel-elev border border-p39-border rounded-[2px] overflow-hidden p-[2px]"
             >
               <div
-                className="h-full rounded-[1px] bg-[#33FF66] shadow-[0_0_12px_rgba(51,255,102,0.55)] transition-[width] duration-200 ease-linear"
+                className="h-full rounded-[1px] bg-p39-primary shadow-[0_0_12px_var(--p39-glow-strong)] transition-[width] duration-200 ease-linear"
                 style={{ width: isLiveStream ? '100%' : `${progressPct}%` }}
               />
             </div>
@@ -425,29 +440,24 @@ export const ScreensaverTelemetry: React.FC<ScreensaverTelemetryProps> = ({
       </div>
 
       {/* Bottom Synced Multi-Room Status Strip */}
-      <footer className="relative z-10 flex flex-wrap items-center justify-between gap-3 px-5 py-3 sm:px-8 border-t border-[#1C5C31] bg-[#050D08]/92">
+      <footer className="muthur-safe-bottom relative z-10 flex flex-wrap items-center justify-between gap-3 border-t border-p39-border bg-crt-panel/92 sm:px-8 sm:py-3">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           <span
-            className={`muthur-badge ${
-              isMultiRoomGroup ? 'muthur-badge-cyan' : ''
-            }`.trim()}
+            className={`muthur-badge ${isMultiRoomGroup ? 'muthur-badge-cyan' : ''}`.trim()}
           >
-            {isMultiRoomGroup
-              ? `SYNC MATRIX // ${syncedMembers.length} ROOMS`
-              : 'SINGLE ROOM'}
+            {isMultiRoomGroup ? `SYNC MATRIX // ${syncedMembers.length} ROOMS` : 'SINGLE ROOM'}
           </span>
 
           {syncedMembers.map((member) => {
             const isLeader =
-              activeGroup &&
-              activeGroup.leader.id.toLowerCase() === member.id.toLowerCase();
+              activeGroup && activeGroup.leader.id.toLowerCase() === member.id.toLowerCase();
             return (
               <span
                 key={member.id}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[2px] border text-xs muthur-display muthur-tabular ${
                   isLeader
-                    ? 'border-[#33FF66] bg-[#071D10] text-[#9EF7B8]'
-                    : 'border-[#1C5C31] bg-[#040E08] text-[#52B872]'
+                    ? 'border-p39-primary bg-crt-panel-elev text-p39-bright'
+                    : 'border-p39-border bg-crt-void text-p39-secondary'
                 }`}
               >
                 {isMultiRoomGroup && isLeader && (
@@ -456,7 +466,7 @@ export const ScreensaverTelemetry: React.FC<ScreensaverTelemetryProps> = ({
                   </span>
                 )}
                 <span>{member.name}</span>
-                <span className={member.muted ? 'text-[#FFB000]' : 'text-[#33FF66]'}>
+                <span className={member.muted ? 'text-[#FFB000]' : 'text-p39-primary'}>
                   {member.muted ? 'MUTE' : `${Math.round(member.volume)}%`}
                 </span>
               </span>
@@ -464,15 +474,15 @@ export const ScreensaverTelemetry: React.FC<ScreensaverTelemetryProps> = ({
           })}
 
           {otherOnlinePlayers.length > 0 && (
-            <span className="text-xs muthur-display text-[#4E8A62] ml-1">
+            <span className="text-xs muthur-display text-p39-muted ml-1">
               +{otherOnlinePlayers.length} STANDBY{' '}
               {otherOnlinePlayers.length === 1 ? 'UNIT' : 'UNITS'}
             </span>
           )}
         </div>
 
-        <div className="muthur-display text-[0.72rem] text-[#4E8A62] tracking-[0.12em]">
-          MOVE POINTER, TAP, OR PRESS ANY KEY TO RESUME COMMAND DECK
+        <div className="muthur-display text-[0.72rem] text-p39-muted tracking-[0.12em]">
+          MOVE POINTER, SCROLL, TAP, OR PRESS ANY KEY TO RESUME COMMAND DECK
         </div>
       </footer>
     </section>

@@ -144,4 +144,22 @@ describe('Seek Interpolation, Anti-Jitter Clock & Audio Telemetry Formatters', (
     expect(radio.isLossless).toBe(false);
     expect(radio.summary).toBe('MP3 // 44.1 KHZ // 256 KBPS // LIVE');
   });
+
+  it('normalizes Opus, WavPack, ALAC, Ogg Vorbis, and WAV codecs in non-colliding priority order', () => {
+    expect(buildAudioTelemetry({ type: 'Ogg Opus', sampleRate: 48000 }).codec).toBe('OPUS');
+    expect(buildAudioTelemetry({ type: 'ops' }).codec).toBe('OPUS');
+    expect(buildAudioTelemetry({ type: 'Ogg Vorbis' }).codec).toBe('OGG');
+
+    const wv = buildAudioTelemetry({ type: 'WavPack', sampleSize: 24, sampleRate: 96000 });
+    expect(wv.codec).toBe('WV');
+    expect(wv.isLossless).toBe(true);
+    expect(wv.isHiRes).toBe(true);
+    expect(buildAudioTelemetry({ type: 'wv' }).codec).toBe('WV');
+    expect(buildAudioTelemetry({ type: 'WAV' }).codec).toBe('WAV');
+
+    const alac = buildAudioTelemetry({ type: 'Apple Lossless', sampleSize: 24, sampleRate: 48000 });
+    expect(alac.codec).toBe('ALAC');
+    expect(alac.isLossless).toBe(true);
+    expect(alac.isHiRes).toBe(true);
+  });
 });

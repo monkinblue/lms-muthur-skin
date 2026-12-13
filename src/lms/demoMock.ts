@@ -32,26 +32,9 @@ import type {
   XmlBrowserPage,
 } from './types';
 
-/**
- * Checks whether `?demo=1` or `?demo=true` is explicitly present in a query string.
- * Default skin behavior is ALWAYS live same-origin `/jsonrpc.js` unless opted in.
- */
-export function isDemoQueryParamEnabled(search?: string): boolean {
-  const query =
-    search !== undefined
-      ? search
-      : typeof window !== 'undefined'
-        ? window.location.search
-        : '';
-  if (!query) return false;
-  try {
-    const params = new URLSearchParams(query);
-    const val = params.get('demo')?.trim().toLowerCase();
-    return val === '1' || val === 'true' || val === 'yes';
-  } catch {
-    return false;
-  }
-}
+import { DEMO_INITIAL_PLAYER_ID, isDemoQueryParamEnabled } from './queryParams';
+
+export { DEMO_INITIAL_PLAYER_ID, isDemoQueryParamEnabled };
 
 function makeCoverSvg(code: string, subtitle: string, accent: string, pattern: 'grid' | 'radar' | 'wave' | 'rings'): string {
   let art = '';
@@ -582,6 +565,54 @@ export class DemoLmsApi implements LmsApi {
   ];
   private rescanStartedAt: number | null = null;
   private rescanDurationMs = 9000;
+  private rootFavorites: Favorite[] = [
+    {
+      id: 'fav-folder-1',
+      name: 'Deep Space Radio Relays',
+      type: 'link',
+      image: COVERS.radio,
+      hasItems: true,
+      isAudio: false,
+    },
+    {
+      id: 'fav-2',
+      name: 'Alien (1979) — Jerry Goldsmith',
+      type: 'playlist',
+      image: COVERS.alien,
+      hasItems: false,
+      isAudio: true,
+      url: 'file:///nostromo/vault/alb-1/trk-101.flc',
+    },
+    {
+      id: 'fav-3',
+      name: 'Blade Runner Blues — Vangelis',
+      type: 'audio',
+      image: COVERS.blade,
+      hasItems: false,
+      isAudio: true,
+      url: 'file:///nostromo/vault/alb-2/trk-202.flc',
+    },
+  ];
+  private folderFavorites: Favorite[] = [
+    {
+      id: 'fav-1.1',
+      name: 'SomaFM: Deep Space One',
+      type: 'audio',
+      image: COVERS.radio,
+      hasItems: false,
+      isAudio: true,
+      url: 'http://ice1.somafm.com/deepspaceone-128-mp3',
+    },
+    {
+      id: 'fav-1.2',
+      name: 'SomaFM: Drone Zone',
+      type: 'audio',
+      image: COVERS.radio,
+      hasItems: false,
+      isAudio: true,
+      url: 'http://ice1.somafm.com/dronezone-256-mp3',
+    },
+  ];
 
   constructor() {
     const now = Date.now();
@@ -1219,54 +1250,33 @@ export class DemoLmsApi implements LmsApi {
 
   async getFavorites(itemId?: string): Promise<Favorite[]> {
     if (itemId === 'fav-folder-1') {
-      return [
-        {
-          id: 'fav-1.1',
-          name: 'SomaFM: Deep Space One',
-          type: 'audio',
-          image: COVERS.radio,
-          hasItems: false,
-          isAudio: true,
-          url: 'http://ice1.somafm.com/deepspaceone-128-mp3',
-        },
-        {
-          id: 'fav-1.2',
-          name: 'SomaFM: Drone Zone',
-          type: 'audio',
-          image: COVERS.radio,
-          hasItems: false,
-          isAudio: true,
-          url: 'http://ice1.somafm.com/dronezone-256-mp3',
-        },
-      ];
+      return this.folderFavorites.map((f) => ({ ...f }));
     }
+    return this.rootFavorites.map((f) => ({ ...f }));
+  }
 
-    return [
+  async addFavorite(url: string, title: string, icon?: string): Promise<void> {
+    const cleanUrl = url.trim();
+    const cleanTitle = title.trim();
+    if (!cleanUrl || !cleanTitle) return;
+    if (this.rootFavorites.some((f) => f.url === cleanUrl)) return;
+    this.rootFavorites = [
+      ...this.rootFavorites,
       {
-        id: 'fav-folder-1',
-        name: 'Deep Space Radio Relays',
-        type: 'link',
-        image: COVERS.radio,
-        hasItems: true,
-        isAudio: false,
-      },
-      {
-        id: 'fav-2',
-        name: 'Alien (1979) — Jerry Goldsmith',
-        type: 'playlist',
-        image: COVERS.alien,
-        hasItems: false,
-        isAudio: true,
-      },
-      {
-        id: 'fav-3',
-        name: 'Blade Runner Blues — Vangelis',
+        id: `fav-custom-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        name: cleanTitle,
         type: 'audio',
-        image: COVERS.blade,
+        image: icon || COVERS.alien,
         hasItems: false,
         isAudio: true,
+        url: cleanUrl,
       },
     ];
+  }
+
+  async deleteFavorite(itemId: string): Promise<void> {
+    this.rootFavorites = this.rootFavorites.filter((f) => f.id !== itemId);
+    this.folderFavorites = this.folderFavorites.filter((f) => f.id !== itemId);
   }
 
   async getMusicFolder(folderId?: string): Promise<MusicFolderItem[]> {
@@ -1356,6 +1366,15 @@ export class DemoLmsApi implements LmsApi {
     trackIndex: number,
   ): Promise<void> {
     const tracks = await this.getAlbumTracks(albumId);
+    this.applyQueueTracks(playerId, tracks, 'load', trackIndex);
+  }
+
+  async playPlaylistFromTrack(
+    playerId: string,
+    playlistId: string,
+    trackIndex: number,
+  ): Promise<void> {
+    const tracks = await this.getPlaylistTracks(playlistId);
     this.applyQueueTracks(playerId, tracks, 'load', trackIndex);
   }
 
@@ -1815,6 +1834,12 @@ export class DemoLmsApi implements LmsApi {
   ): Promise<RawCliExecutionResult> {
     const startedAt = Date.now();
     const parsed = parseCliCommand(rawInput, options);
+    if (!parsed.isServerCommand && !parsed.playerId) {
+      throw new Error(
+        parsed.warning ??
+          'No active player selected for player-scoped command (prefix with "-" or "@server" for server scope)',
+      );
+    }
     const result = await this.rawRequest<RawRecord>(parsed.playerId, parsed.command);
     return {
       playerId: parsed.playerId,
@@ -1940,5 +1965,3 @@ export class DemoLmsApi implements LmsApi {
     } as unknown as T;
   }
 }
-
-export const DEMO_INITIAL_PLAYER_ID = '02:19:79:00:00:01';

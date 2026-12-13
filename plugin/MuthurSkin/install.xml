@@ -4,8 +4,8 @@
   <name>PLUGIN_MUTHURSKIN</name>
   <description>PLUGIN_MUTHURSKIN_DESC</description>
   <module>Plugins::MuthurSkin::Plugin</module>
-  <version>1.0.0</version>
-  <creator>Squeezelite-JR</creator>
+  <version>1.1.0</version>
+  <creator>monkinblue</creator>
   <homepageURL>https://github.com/monkinblue/lms-muthur-skin</homepageURL>
   <defaultState>enabled</defaultState>
   <type>2</type>

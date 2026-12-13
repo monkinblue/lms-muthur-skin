@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import {
   Activity,
   Link2,
@@ -6,20 +6,23 @@ import {
   RefreshCw,
   Sliders,
   Speaker,
+  Terminal,
   Tv,
 } from 'lucide-react';
 import { formatSleepCountdown } from '@/lms/seekInterpolation';
-import { useLms } from '@/state';
+import { useLms, useSleepCountdown } from '@/state';
 
 export type DeckTabId = 'command' | 'vault' | 'sync' | 'queue' | 'ops';
 
 export interface TopTelemetryBarProps {
   onOpenSettings: () => void;
+  onOpenInquiry: () => void;
   onNavigateTab: (tab: DeckTabId) => void;
 }
 
 export const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
   onOpenSettings,
+  onOpenInquiry,
   onNavigateTab,
 }) => {
   const {
@@ -34,30 +37,10 @@ export const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
     status,
     selectPlayer,
     engageScreensaver,
+    triggerFoley,
   } = useLms();
 
-  // Local 1s tick for sleep timer countdown smoothness between LMS status polls
-  const [sleepTickSec, setSleepTickSec] = useState<number>(0);
-
-  useEffect(() => {
-    const baseSleep = status?.sleepRemainingSec ?? 0;
-    const baseUpdatedAt = status?.updatedAt ?? Date.now();
-    if (baseSleep <= 0) {
-      setSleepTickSec(0);
-      return;
-    }
-
-    const computeRemaining = () => {
-      const elapsed = Math.max(0, Math.floor((Date.now() - baseUpdatedAt) / 1000));
-      return Math.max(0, Math.round(baseSleep) - elapsed);
-    };
-
-    setSleepTickSec(computeRemaining());
-    const timer = window.setInterval(() => {
-      setSleepTickSec(computeRemaining());
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [status?.sleepRemainingSec, status?.updatedAt]);
+  const sleepTickSec = useSleepCountdown(status?.sleepRemainingSec, status?.updatedAt, true);
 
   const isScanning = Boolean(
     rescanProgress?.rescanning || serverStatus?.libraryStats.scanning,
@@ -76,8 +59,8 @@ export const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
     if (connectionStatus === 'connected') {
       return {
         label: 'LINK OK',
-        dotClass: 'bg-[#33FF66] shadow-[0_0_8px_#33FF66]',
-        textClass: 'text-[#33FF66] border-[#1C5C31] bg-[#07160D]',
+        dotClass: 'bg-p39-primary shadow-[0_0_8px_var(--p39-primary)]',
+        textClass: 'text-p39-primary border-p39-border bg-crt-panel-elev',
       };
     }
     if (connectionStatus === 'connecting') {
@@ -85,6 +68,13 @@ export const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
         label: 'LINKING',
         dotClass: 'bg-[#FFB000]',
         textClass: 'text-[#FFB000] border-[#FFB000]/50 bg-[#361C04]/70',
+      };
+    }
+    if (connectionStatus === 'auth_error') {
+      return {
+        label: 'AUTH REQ',
+        dotClass: 'bg-[#FF3318] shadow-[0_0_8px_#FF3318]',
+        textClass: 'text-[#FF6247] border-[#FF3318]/70 bg-[#400C08]/85',
       };
     }
     return {
@@ -106,26 +96,29 @@ export const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
   };
 
   return (
-    <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-[#1C5C31] bg-[#050D08] px-2.5 py-1.5 sm:gap-2 sm:px-4 sm:py-2">
+    <header className="muthur-safe-top flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-p39-border bg-crt-panel pb-1.5 sm:gap-2 sm:pb-2">
       {/* Left: Terminal Identity + Server Link LED */}
       <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
         <button
           type="button"
-          onClick={() => onNavigateTab('command')}
-          className="group flex min-w-0 items-center gap-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#33FF66]"
+          onClick={() => {
+            triggerFoley('tab');
+            onNavigateTab('command');
+          }}
+          className="group flex min-w-0 items-center gap-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-p39-primary"
           aria-label="MU-TH-UR 6000 Home — Command Deck"
         >
           <span
-            className="flex h-7 w-7 shrink-0 items-center justify-center border border-[#33FF66]/70 bg-[#07160D] text-[#33FF66]"
+            className="flex h-7 w-7 shrink-0 items-center justify-center border border-p39-primary/70 bg-crt-panel-elev text-p39-primary"
             aria-hidden={true}
           >
             <Activity className="h-4 w-4" />
           </span>
           <div className="min-w-0 leading-tight">
-            <div className="font-display text-sm font-bold tracking-[0.14em] text-[#33FF66] uppercase sm:text-base sm:tracking-[0.16em]">
+            <div className="font-display text-sm font-bold tracking-[0.14em] text-p39-primary uppercase sm:text-base sm:tracking-[0.16em]">
               MU-TH-UR 6000
             </div>
-            <div className="hidden text-[10px] tracking-[0.2em] text-[#52B872] uppercase md:block">
+            <div className="hidden text-[10px] tracking-[0.2em] text-p39-secondary uppercase md:block">
               INTERFACE 2037 // {serverStatus?.serverName?.toUpperCase() || 'LYRION CORE'}
             </div>
           </div>
@@ -149,10 +142,10 @@ export const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
         </span>
       </div>
 
-      {/* Center: Active Player Switcher + Sync Indicator (wraps to full width on < sm) */}
+      {/* Center: Active Player Switcher + Sync Indicator */}
       <div className="flex min-w-0 basis-full items-center justify-start gap-2 sm:basis-auto sm:flex-1 sm:justify-center">
         <div className="flex w-full min-w-0 items-center gap-1.5 sm:max-w-xs md:max-w-sm">
-          <Speaker className="h-3.5 w-3.5 shrink-0 text-[#52B872]" aria-hidden={true} />
+          <Speaker className="h-3.5 w-3.5 shrink-0 text-p39-secondary" aria-hidden={true} />
           <label htmlFor="muthur-player-select" className="sr-only">
             Active LMS Player
           </label>
@@ -161,11 +154,12 @@ export const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
             value={activePlayerId ?? ''}
             onChange={(e) => {
               if (e.target.value) {
+                triggerFoley('tab');
                 selectPlayer(e.target.value);
               }
             }}
             disabled={players.length === 0}
-            className="muthur-input min-w-0 flex-1 truncate py-1 pr-6 pl-2 text-xs font-semibold tracking-wide text-[#9EF7B8]"
+            className="muthur-input min-w-0 flex-1 truncate py-1 pr-6 pl-2 text-xs font-semibold tracking-wide text-p39-bright"
           >
             {players.length === 0 ? (
               <option value="">NO PLAYERS DETECTED</option>
@@ -191,7 +185,10 @@ export const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
         {activeGroup && activeGroup.isGroup && (
           <button
             type="button"
-            onClick={() => onNavigateTab('sync')}
+            onClick={() => {
+              triggerFoley('tab');
+              onNavigateTab('sync');
+            }}
             title="Active player is in a synchronized multi-room group. Open Sync Matrix."
             className="muthur-btn hidden shrink-0 items-center gap-1 border-[#4CEEFF]/60 bg-[#05181C] px-2 py-1 text-[10px] font-semibold tracking-wider text-[#4CEEFF] uppercase md:inline-flex"
           >
@@ -201,19 +198,20 @@ export const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
         )}
       </div>
 
-      {/* Right: Telemetry Pills (Rescan, Sleep) + Screensaver + Settings */}
+      {/* Right: Telemetry Pills (Rescan, Sleep) + Inquiry + Screensaver + Settings */}
       <div className="flex w-full flex-wrap items-center justify-end gap-1.5 sm:w-auto">
         {isScanning && (
           <button
             type="button"
-            onClick={() => onNavigateTab('ops')}
+            onClick={() => {
+              triggerFoley('tab');
+              onNavigateTab('ops');
+            }}
             className="muthur-btn muthur-btn-amber inline-flex items-center gap-1.5 px-2 py-1 text-[10px] font-semibold tracking-wider tabular-nums uppercase"
             title="Library scan in progress — open Terminal Ops for detailed progress"
           >
             <RefreshCw className="h-3 w-3 shrink-0" aria-hidden={true} />
-            <span>
-              SCAN{scanPercent !== undefined ? ` ${Math.round(scanPercent)}%` : ''}
-            </span>
+            <span>SCAN{scanPercent !== undefined ? ` ${Math.round(scanPercent)}%` : ''}</span>
             {scanStep && (
               <span className="hidden max-w-[7rem] truncate lg:inline">· {scanStep}</span>
             )}
@@ -223,7 +221,10 @@ export const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
         {sleepTickSec > 0 && (
           <button
             type="button"
-            onClick={() => onNavigateTab('ops')}
+            onClick={() => {
+              triggerFoley('tab');
+              onNavigateTab('ops');
+            }}
             className="muthur-btn muthur-btn-amber inline-flex items-center gap-1 px-2 py-1 text-[10px] font-semibold tracking-wider tabular-nums uppercase"
             title="Active sleep timer countdown — open Terminal Ops to adjust or cancel"
           >
@@ -234,19 +235,39 @@ export const TopTelemetryBar: React.FC<TopTelemetryBarProps> = ({
 
         <button
           type="button"
-          onClick={engageScreensaver}
+          onClick={() => {
+            triggerFoley('keypress');
+            onOpenInquiry();
+          }}
           className="muthur-btn muthur-btn-ghost inline-flex items-center gap-1.5 px-2 py-1 text-[10px] font-semibold tracking-wider uppercase sm:px-2.5 sm:text-[11px]"
-          title="Engage Ambient Live Telemetry Display (Shortcut: S)"
+          title="Open Nostromo INQUIRY> Command Palette (Shortcut: / or :)"
         >
-          <Tv className="h-3.5 w-3.5 text-[#33FF66]" aria-hidden={true} />
-          <span>[TELEMETRY]</span>
+          <Terminal className="h-3.5 w-3.5 text-p39-primary" aria-hidden={true} />
+          <span>[INQUIRY]</span>
         </button>
 
         <button
           type="button"
-          onClick={onOpenSettings}
+          onClick={() => {
+            triggerFoley('confirm');
+            engageScreensaver();
+          }}
+          className="muthur-btn muthur-btn-ghost inline-flex items-center gap-1.5 px-2 py-1 text-[10px] font-semibold tracking-wider uppercase sm:px-2.5 sm:text-[11px]"
+          title="Engage Ambient Live Telemetry Display (Shortcut: S)"
+        >
+          <Tv className="h-3.5 w-3.5 text-p39-primary" aria-hidden={true} />
+          <span className="hidden sm:inline">[TELEMETRY]</span>
+          <span className="sm:hidden">[CRT]</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            triggerFoley('tab');
+            onOpenSettings();
+          }}
           className="muthur-btn muthur-btn-primary inline-flex items-center gap-1.5 px-2 py-1 text-[10px] font-semibold tracking-wider uppercase sm:px-2.5 sm:text-[11px]"
-          title="Display Optics, Screensaver & System Configuration"
+          title="Display Optics, Phosphor Profiles, Skin Switcher & System Configuration"
         >
           <Sliders className="h-3.5 w-3.5" aria-hidden={true} />
           <span className="hidden sm:inline">[DISPLAY / SYS]</span>

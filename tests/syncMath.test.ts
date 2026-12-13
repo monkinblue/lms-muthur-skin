@@ -102,11 +102,25 @@ describe('Multi-Room Sync Topology, Proportional Volume & Room Presets', () => {
     expect(removePlan.toUnsync).toEqual(['p2']);
     expect(removePlan.toSync).toEqual([]);
 
-    // Switching leader from p1 to p2 detaches existing cluster then syncs p1 onto p2
+    // Switching leader from p1 to p2 preserves active synchronized playback (non-disruptive)
     const switchPlan = planLeaderSwitch(players, ['p1', 'p2'], 'p2');
     expect(switchPlan.effectiveLeaderId).toBe('p2');
-    expect(switchPlan.toUnsync).toContain('p2');
-    expect(switchPlan.toSync).toEqual([{ leaderPlayerId: 'p2', joiningPlayerId: 'p1' }]);
+    expect(switchPlan.toUnsync).toEqual([]);
+    expect(switchPlan.toSync).toEqual([]);
+
+    // Promoting standalone p3 to lead [p1, p2, p3] syncs members onto p3 without unsyncing them first
+    const promoteStandalone = planLeaderSwitch(players, ['p1', 'p2', 'p3'], 'p3');
+    expect(promoteStandalone.effectiveLeaderId).toBe('p3');
+    expect(promoteStandalone.toUnsync).toEqual([]);
+    expect(promoteStandalone.toSync).toEqual([
+      { leaderPlayerId: 'p3', joiningPlayerId: 'p1' },
+      { leaderPlayerId: 'p3', joiningPlayerId: 'p2' },
+    ]);
+
+    // buildSyncGroups honors preferredLeaderIds so logical leader reassignment reflects in UI
+    const preferredGroups = buildSyncGroups(players, 'p1', new Set(['p2']));
+    const syncedCluster = preferredGroups.find((g) => g.isGroup);
+    expect(syncedCluster?.leader.id).toBe('p2');
   });
 
   it('plans Group All and Ungroup All operations cleanly', () => {
@@ -157,6 +171,21 @@ describe('Multi-Room Sync Topology, Proportional Volume & Room Presets', () => {
       bridge: 40,
       medbay: 40,
     });
+
+    // Excludes muted members so nudging master UP never slashes unmuted rooms or unmutes muted ones
+    const mixedBase = { bridge: 50, medbay: 50, galley: 80 };
+    const withMutedGalley = computeProportionalGroupVolumes(mixedBase, 60, ['GALLEY']);
+    expect(withMutedGalley).toEqual({ bridge: 60, medbay: 60 });
+    expect('galley' in withMutedGalley).toBe(false);
+
+    // buildSyncGroups averageVolume ignores muted rooms unless all rooms are muted
+    const groupPlayers: Player[] = [
+      makePlayer({ id: 'p1', name: 'Bridge', volume: 40, muted: false, syncSlaves: ['p2'] }),
+      makePlayer({ id: 'p2', name: 'Galley', volume: 90, muted: true, syncMaster: 'p1' }),
+    ];
+    const [group] = buildSyncGroups(groupPlayers, 'p1');
+    expect(group.averageVolume).toBe(40);
+    expect(group.allMuted).toBe(false);
   });
 
   it('captures and applies room presets with leader-first sync ordering and offline tracking', () => {

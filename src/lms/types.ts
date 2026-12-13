@@ -15,7 +15,10 @@ export type ConnectionStatus =
   | 'connected'
   | 'disconnected'
   | 'error'
+  | 'auth_error'
   | 'demo';
+
+export type PhosphorProfile = 'green' | 'amber' | 'white';
 
 export type XmlBrowserActionKind = 'go' | 'play' | 'add' | 'insert';
 
@@ -201,6 +204,9 @@ export interface XmlBrowserPage {
   total: number;
   offset: number;
   baseActions?: XmlBrowserActions;
+  actionSpec?: XmlBrowserActionSpec;
+  itemParams?: Record<string, string | number>;
+  commonParams?: Record<string, string | number>;
 }
 
 export interface SearchResults {
@@ -314,6 +320,8 @@ export interface MuthurPreferences {
   crtEffects: boolean;
   bezelFrame: boolean;
   phosphorArt: boolean;
+  phosphorProfile: PhosphorProfile;
+  terminalFoley: boolean;
   bootSequence: boolean;
   screensaverEnabled: boolean;
   screensaverTimeoutSec: number;

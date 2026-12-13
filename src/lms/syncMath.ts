@@ -11,9 +11,18 @@ function normId(id: string | null | undefined): string {
 export function buildSyncGroups(
   players: Player[],
   activePlayerId: string | null,
+  preferredLeaderIds?: ReadonlySet<string> | string[],
 ): SyncGroup[] {
   if (players.length === 0) {
     return [];
+  }
+
+  const preferredSet = new Set<string>();
+  if (preferredLeaderIds) {
+    for (const id of preferredLeaderIds) {
+      const n = normId(id);
+      if (n) preferredSet.add(n);
+    }
   }
 
   const byNorm = new Map<string, Player>();
@@ -84,6 +93,7 @@ export function buildSyncGroups(
       .filter(Boolean);
 
     // Deterministic leader selection:
+    // 0. User-selected non-disruptive preferred leader override (if any)
     // 1. Root LMS master (no external syncMaster)
     // 2. Highest master votes
     // 3. Currently playing
@@ -92,6 +102,10 @@ export function buildSyncGroups(
     const ranked = [...componentPlayers].sort((a, b) => {
       const aNorm = normId(a.id);
       const bNorm = normId(b.id);
+      const aPreferred = preferredSet.has(aNorm);
+      const bPreferred = preferredSet.has(bNorm);
+      if (aPreferred !== bPreferred) return aPreferred ? -1 : 1;
+
       const aMasterVotes = masterVotes.get(aNorm) ?? 0;
       const bMasterVotes = masterVotes.get(bNorm) ?? 0;
 
@@ -112,9 +126,14 @@ export function buildSyncGroups(
     const followers = ranked.slice(1).sort((a, b) => a.name.localeCompare(b.name));
     const members = [leader, ...followers];
 
-    const avgVol = Math.round(
-      members.reduce((sum, m) => sum + (m.muted ? 0 : m.volume), 0) / members.length,
-    );
+    // Exclude muted members from averageVolume so nudging master UP never slashes unmuted rooms
+    const unmutedMembers = members.filter((m) => !m.muted);
+    const avgVol =
+      unmutedMembers.length > 0
+        ? Math.round(
+            unmutedMembers.reduce((sum, m) => sum + m.volume, 0) / unmutedMembers.length,
+          )
+        : 0;
     const allMuted = members.every((m) => m.muted || m.volume === 0);
     const isPlaying = members.some((m) => m.isPlaying || m.mode === 'play');
     const anyPowerOn = members.some((m) => m.power);
@@ -201,10 +220,10 @@ export function planToggleSyncMember(
 }
 
 /**
- * Plans switching the sync group leader to `newLeaderId` so every member of the existing group
- * joins `newLeaderId`'s playback/queue (`[newLeaderId, ['sync', memberId]]`).
- * Because LMS adopts the first player's playlist/playback when syncing, unsyncing other members
- * first and re-syncing them onto `newLeaderId` cleanly promotes `newLeaderId`.
+ * Plans promoting `newLeaderId` to group leader WITHOUT destructively unsyncing or
+ * stopping active synchronized members. Any member already synced with `newLeaderId`
+ * continues playing uninterrupted; only members outside `newLeaderId`'s current sync
+ * group are synced onto `newLeaderId` via `[newLeaderId, ['sync', memberId]]`.
  */
 export function planLeaderSwitch(
   players: Player[],
@@ -243,26 +262,20 @@ export function planLeaderSwitch(
     }
   }
 
-  // If newLeader is currently synced to someone else, detach it first so its own queue leads
+  // Never destructively unsync members already sharing synchronized playback with newLeader
   const currentLeaderGroup = getSyncedMemberIds(players, newLeader.id);
-  const toUnsync: string[] = [];
-  if (currentLeaderGroup.size > 1) {
-    toUnsync.push(newLeader.id);
-    for (const f of followers) {
-      if (Array.from(currentLeaderGroup).some((id) => normId(id) === normId(f.id))) {
-        toUnsync.push(f.id);
-      }
-    }
-  }
+  const currentLeaderGroupNorms = new Set(Array.from(currentLeaderGroup).map(normId));
 
-  const toSync = followers.map((f) => ({
-    leaderPlayerId: newLeader.id,
-    joiningPlayerId: f.id,
-  }));
+  const toSync = followers
+    .filter((f) => !currentLeaderGroupNorms.has(normId(f.id)))
+    .map((f) => ({
+      leaderPlayerId: newLeader.id,
+      joiningPlayerId: f.id,
+    }));
 
   return {
     effectiveLeaderId: newLeader.id,
-    toUnsync,
+    toUnsync: [],
     toSync,
     missingIds,
   };
@@ -331,13 +344,24 @@ export function planUngroupAll(players: Player[]): SyncOperationPlan {
 
 /**
  * Computes proportional individual member volumes for a Master Group Volume slider.
- * Preserves relative volume balance/offsets across rooms while remaining monotonic from 0 to 100.
+ * Preserves relative volume balance/offsets across unmuted rooms while remaining monotonic
+ * from 0 to 100. Any IDs in `mutedIds` are excluded so muted rooms are never unmuted or
+ * allowed to drag down unmuted room levels.
  */
 export function computeProportionalGroupVolumes(
   baseVolumes: Record<string, number>,
   targetMasterVolume: number,
+  mutedIds?: ReadonlySet<string> | string[],
 ): Record<string, number> {
-  const entries = Object.entries(baseVolumes);
+  const mutedSet = new Set<string>();
+  if (mutedIds) {
+    for (const id of mutedIds) {
+      const n = normId(id);
+      if (n) mutedSet.add(n);
+    }
+  }
+
+  const entries = Object.entries(baseVolumes).filter(([id]) => !mutedSet.has(normId(id)));
   if (entries.length === 0) return {};
 
   const target = Math.max(0, Math.min(100, targetMasterVolume));

@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import type { PhosphorProfile } from '@/lms/types';
 
 export interface CrtMonitorShellProps {
   bezelEnabled: boolean;
   crtEffectsEnabled: boolean;
+  phosphorProfile?: PhosphorProfile;
   alertState?: 'normal' | 'amber' | 'red';
   statusLedActive?: boolean;
   children: React.ReactNode;
@@ -11,19 +13,33 @@ export interface CrtMonitorShellProps {
 const TOP_VENT_SLOTS = [0, 1, 2, 3, 4, 5];
 const GRILLE_BARS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
+const PHOSPHOR_TUBE_CODE: Record<PhosphorProfile, string> = {
+  green: 'P39-CRT',
+  amber: 'P3-AMBER',
+  white: 'P4-WHITE',
+};
+
 /**
  * 1979 Weyland-Yutani MU-TH-UR 6000 CRT monitor enclosure.
- * Renders a molded dark industrial plastic bezel + recessed curved glass tube
+ * Syncs `[data-phosphor="green"|"amber"|"white"]` to `document.documentElement`,
+ * renders a molded dark industrial plastic bezel + recessed curved glass tube
  * on desktop/TV viewports (>= 768px) when `bezelEnabled` is true, and
  * auto-collapses edge-to-edge on compact/mobile viewports or when disabled.
  */
 export const CrtMonitorShell: React.FC<CrtMonitorShellProps> = ({
   bezelEnabled,
   crtEffectsEnabled,
+  phosphorProfile = 'green',
   alertState = 'normal',
   statusLedActive = true,
   children,
 }) => {
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.phosphor = phosphorProfile;
+    }
+  }, [phosphorProfile]);
+
   const alertLabel =
     alertState === 'red' ? 'ALERT' : alertState === 'amber' ? 'WARN' : 'LINK';
 
@@ -32,6 +48,7 @@ export const CrtMonitorShell: React.FC<CrtMonitorShellProps> = ({
       className="muthur-shell"
       data-bezel={bezelEnabled ? 'on' : 'off'}
       data-crt={crtEffectsEnabled ? 'on' : 'off'}
+      data-phosphor={phosphorProfile}
       data-alert={alertState}
     >
       <div className="muthur-chassis">
@@ -43,7 +60,7 @@ export const CrtMonitorShell: React.FC<CrtMonitorShellProps> = ({
             ))}
           </div>
           <span className="muthur-bezel-serial">
-            CM-88B // NOSTROMO AUDIO TERMINAL // P39-CRT
+            CM-88B // NOSTROMO AUDIO TERMINAL // {PHOSPHOR_TUBE_CODE[phosphorProfile]}
           </span>
           <div className="muthur-bezel-vents">
             {TOP_VENT_SLOTS.map((slot) => (

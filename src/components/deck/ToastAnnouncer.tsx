@@ -29,18 +29,18 @@ function levelStyles(level: StatusLogLevel): {
       };
     case 'success':
       return {
-        border: 'border-[#33FF66]/70',
-        bg: 'bg-[#07160D]/95',
-        text: 'text-[#9EF7B8]',
-        badge: 'text-[#33FF66]',
+        border: 'border-p39-primary/70',
+        bg: 'bg-crt-panel-elev/95',
+        text: 'text-p39-bright',
+        badge: 'text-p39-primary',
         Icon: CheckCircle2,
       };
     default:
       return {
-        border: 'border-[#1C5C31]',
-        bg: 'bg-[#050D08]/95',
-        text: 'text-[#9EF7B8]',
-        badge: 'text-[#52B872]',
+        border: 'border-p39-border',
+        bg: 'bg-crt-panel/95',
+        text: 'text-p39-bright',
+        badge: 'text-p39-secondary',
         Icon: Info,
       };
   }
@@ -48,8 +48,8 @@ function levelStyles(level: StatusLogLevel): {
 
 /**
  * Centralized polite live-region toast announcer.
- * Per Modern Web Guidance (#5), there is exactly ONE centralized aria-live="polite"
- * region for transient toast/status updates.
+ * Per Modern Web Guidance, there is exactly ONE centralized aria-live="polite"
+ * region for transient toast/status updates, raised cleanly above TransportBar on mobile.
  */
 export const ToastAnnouncer: React.FC = () => {
   const { toasts, dismissToast } = useLms();
@@ -59,7 +59,10 @@ export const ToastAnnouncer: React.FC = () => {
       aria-live="polite"
       aria-atomic="false"
       aria-relevant="additions text"
-      className="pointer-events-none fixed bottom-44 right-3 z-40 flex w-[min(22rem,calc(100%-1.5rem))] flex-col gap-2 sm:bottom-40 sm:right-8"
+      className="pointer-events-none fixed bottom-56 right-3 z-40 flex w-[min(22rem,calc(100%-1.5rem))] flex-col gap-2 sm:bottom-44 sm:right-8"
+      style={{
+        marginBottom: 'env(safe-area-inset-bottom)',
+      }}
     >
       {toasts.map((toast) => {
         const { border, bg, text, badge, Icon } = levelStyles(toast.level);

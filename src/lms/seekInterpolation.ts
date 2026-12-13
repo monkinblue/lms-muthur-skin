@@ -225,18 +225,21 @@ export function reconcileSeekHeartbeat(
 
 const LOSSLESS_CODECS = new Set(['FLAC', 'ALAC', 'WAV', 'AIFF', 'PCM', 'DSD', 'APE', 'WV']);
 
-const CODEC_MAP: Record<string, string> = {
+const CODEC_EXACT_MAP: Record<string, string> = {
   flc: 'FLAC',
   flac: 'FLAC',
   alc: 'ALAC',
   alac: 'ALAC',
+  'apple lossless': 'ALAC',
   mp3: 'MP3',
   mp4: 'AAC',
   aac: 'AAC',
   m4a: 'AAC',
-  ogg: 'OGG',
   ops: 'OPUS',
   opus: 'OPUS',
+  ogg: 'OGG',
+  wv: 'WV',
+  wavpack: 'WV',
   wav: 'WAV',
   aif: 'AIFF',
   aiff: 'AIFF',
@@ -246,12 +249,45 @@ const CODEC_MAP: Record<string, string> = {
   dsd: 'DSD',
   wma: 'WMA',
   ape: 'APE',
-  wv: 'WV',
   mp2: 'MP2',
   spt: 'SPOTIFY',
   qbz: 'QOBUZ',
   tdl: 'TIDAL',
 };
+
+/**
+ * Ordered substring matchers — specific tokens MUST precede generic prefixes
+ * (e.g. `opus`/`ops` before `ogg` for "Ogg Opus", `wavpack`/`wv` before `wav` for "WavPack").
+ */
+const CODEC_SUBSTRING_RULES: ReadonlyArray<readonly [string, string]> = [
+  ['apple lossless', 'ALAC'],
+  ['alac', 'ALAC'],
+  ['alc', 'ALAC'],
+  ['flac', 'FLAC'],
+  ['flc', 'FLAC'],
+  ['opus', 'OPUS'],
+  ['ops', 'OPUS'],
+  ['ogg', 'OGG'],
+  ['wavpack', 'WV'],
+  ['wv', 'WV'],
+  ['wav', 'WAV'],
+  ['aiff', 'AIFF'],
+  ['aif', 'AIFF'],
+  ['pcm', 'PCM'],
+  ['dsf', 'DSD'],
+  ['dff', 'DSD'],
+  ['dsd', 'DSD'],
+  ['mp3', 'MP3'],
+  ['mp4', 'AAC'],
+  ['aac', 'AAC'],
+  ['m4a', 'AAC'],
+  ['wma', 'WMA'],
+  ['ape', 'APE'],
+  ['mp2', 'MP2'],
+  ['spt', 'SPOTIFY'],
+  ['qbz', 'QOBUZ'],
+  ['tdl', 'TIDAL'],
+];
 
 /**
  * Computes deterministic interpolated playback time in seconds from an LMS status snapshot
@@ -367,10 +403,10 @@ export function normalizeCodecLabel(rawType?: string, isRemote?: boolean): strin
     return isRemote ? 'STREAM' : '---';
   }
   const lower = cleaned.toLowerCase();
-  if (CODEC_MAP[lower]) {
-    return CODEC_MAP[lower];
+  if (CODEC_EXACT_MAP[lower]) {
+    return CODEC_EXACT_MAP[lower];
   }
-  for (const [token, label] of Object.entries(CODEC_MAP)) {
+  for (const [token, label] of CODEC_SUBSTRING_RULES) {
     if (lower.includes(token)) {
       return label;
     }

@@ -7,12 +7,14 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { LmsRpcError, parseCliCommand } from '../lms/jsonRpc';
+import { LiveLmsApi, type LmsApi, type XmlBrowserBrowseOptions } from '../lms/lmsApi';
+import { playTerminalFoley, type FoleyKind } from '../lms/muthurAudio';
 import {
   DEMO_INITIAL_PLAYER_ID,
-  DemoLmsApi,
+  getPlayerQueryParam,
   isDemoQueryParamEnabled,
-} from '../lms/demoMock';
-import { LiveLmsApi, type LmsApi, type XmlBrowserBrowseOptions } from '../lms/lmsApi';
+} from '../lms/queryParams';
 import {
   createSeekClockState,
   reconcileSeekHeartbeat,
@@ -62,6 +64,7 @@ import type {
   XmlBrowserItem,
   XmlBrowserPage,
 } from '../lms/types';
+import { PlaybackClockProvider } from './PlaybackClockContext';
 import {
   loadPreferences,
   updatePreferences as persistUpdatedPreferences,
@@ -71,11 +74,11 @@ const POLL_STATUS_PLAYING_MS = 2500;
 const POLL_STATUS_IDLE_MS = 5000;
 const POLL_SERVER_NORMAL_MS = 10000;
 const POLL_SERVER_SCANNING_MS = 2500;
-const SEEK_TICK_MS = 250;
 const MAX_CONSECUTIVE_POLL_FAILURES = 3;
 const INITIAL_RECONNECT_DELAY_MS = 3000;
 const MAX_RECONNECT_DELAY_MS = 30000;
 const MAX_CLI_HISTORY = 120;
+const MAX_CLI_COMMAND_HISTORY = 60;
 const MAX_STATUS_LOGS = 80;
 const MAX_TOASTS = 4;
 const TOAST_TTL_MS = 4500;
@@ -90,6 +93,50 @@ export function computeReconnectDelayMs(attempt: number): number {
   );
 }
 
+export interface PollFailureDecision {
+  kind: 'auth_error' | 'error' | 'transient';
+  nextFailureCount: number;
+  invalidateSession: boolean;
+  scheduleReconnect: boolean;
+}
+
+/**
+ * Pure decision function for poll failure handling (exported for deterministic unit testing).
+ * - HTTP 401/403 (`LmsRpcError` with `code === 'AUTH'`) immediately invalidates the active
+ *   poll session, transitions to `'auth_error'`, and halts auto-retry timers.
+ * - Reaching `MAX_CONSECUTIVE_POLL_FAILURES` (or `immediate === true`) invalidates the active
+ *   poll session BEFORE scheduling backoff so `.finally()` never re-arms polls during offline backoff.
+ */
+export function evaluatePollFailure(
+  err: unknown,
+  currentFailures: number,
+  immediate = false,
+): PollFailureDecision {
+  if (err instanceof LmsRpcError && err.code === 'AUTH') {
+    return {
+      kind: 'auth_error',
+      nextFailureCount: currentFailures + 1,
+      invalidateSession: true,
+      scheduleReconnect: false,
+    };
+  }
+  const nextFailureCount = currentFailures + 1;
+  if (immediate || nextFailureCount >= MAX_CONSECUTIVE_POLL_FAILURES) {
+    return {
+      kind: 'error',
+      nextFailureCount,
+      invalidateSession: true,
+      scheduleReconnect: true,
+    };
+  }
+  return {
+    kind: 'transient',
+    nextFailureCount,
+    invalidateSession: false,
+    scheduleReconnect: false,
+  };
+}
+
 function formatError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -98,6 +145,22 @@ function trackKeyFromStatus(status: PlaybackStatus | null): string {
   if (!status?.currentTrack) return '';
   const t = status.currentTrack;
   return `${t.id}|${t.title}|${t.playlistIndex ?? ''}`;
+}
+
+function isFocusedElementEditable(): boolean {
+  if (typeof document === 'undefined') return false;
+  const el = document.activeElement;
+  if (!(el instanceof HTMLElement)) return false;
+  const tag = el.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (el.isContentEditable) return true;
+  return Boolean(el.closest('[contenteditable="true"]'));
+}
+
+export interface FavoriteToggleTarget {
+  url?: string;
+  title: string;
+  icon?: string;
 }
 
 export interface LmsContextValue {
@@ -141,9 +204,9 @@ export interface LmsContextValue {
   deleteRoomPreset: (presetId: string) => void;
   renamePlayer: (playerId: string, name: string) => Promise<void>;
 
-  // Active Playback & Smooth Seek
+  // Active Playback & Smooth Seek (elapsedTime lives in PlaybackClockContext)
   status: PlaybackStatus | null;
-  elapsedTime: number;
+  getElapsedTime: () => number;
   playbackControl: (action: PlaybackAction, playerId?: string) => Promise<void>;
   seek: (seconds: number, playerId?: string) => Promise<void>;
   setVolume: (volume: number, playerId?: string) => Promise<void>;
@@ -169,7 +232,7 @@ export interface LmsContextValue {
   saveQueueAsPlaylist: (name: string, playerId?: string) => Promise<void>;
   loadQueueSlice: (start: number, limit?: number, playerId?: string) => Promise<Track[]>;
 
-  // Vault / Library & XMLBrowser (Apps / Radios / Pyrrha / Pandora)
+  // Vault / Library, Favorites & XMLBrowser
   getAlbums: (options?: AlbumQueryOptions) => Promise<PagedResult<Album>>;
   getAlbumTracks: (albumId: string) => Promise<Track[]>;
   getArtists: (start?: number, limit?: number, search?: string) => Promise<PagedResult<Artist>>;
@@ -177,11 +240,22 @@ export interface LmsContextValue {
   getPlaylists: (start?: number, limit?: number) => Promise<PagedResult<Playlist>>;
   getPlaylistTracks: (playlistId: string) => Promise<Track[]>;
   getFavorites: (itemId?: string) => Promise<Favorite[]>;
+  favoriteUrls: ReadonlySet<string>;
+  isFavoriteUrl: (url?: string) => boolean;
+  refreshFavorites: () => Promise<void>;
+  addFavorite: (url: string, title: string, icon?: string) => Promise<void>;
+  deleteFavorite: (itemId: string) => Promise<void>;
+  toggleFavorite: (item: FavoriteToggleTarget) => Promise<void>;
   getMusicFolder: (folderId?: string) => Promise<MusicFolderItem[]>;
   searchLibrary: (term: string, limit?: number) => Promise<SearchResults>;
   queueAlbum: (albumId: string, cmd?: QueueCommand, playerId?: string) => Promise<void>;
   playAlbumFromTrack: (
     albumId: string,
+    trackIndex: number,
+    playerId?: string,
+  ) => Promise<void>;
+  playPlaylistFromTrack: (
+    playlistId: string,
     trackIndex: number,
     playerId?: string,
   ) => Promise<void>;
@@ -211,15 +285,18 @@ export interface LmsContextValue {
   triggerRescan: (mode?: 'rescan' | 'wipecache') => Promise<void>;
   abortRescan: () => Promise<void>;
   cliHistory: CliHistoryEntry[];
+  cliCommandHistory: string[];
   executeCli: (rawInput: string) => Promise<CliHistoryEntry>;
   clearCliHistory: () => void;
 
-  // Preferences, Screensaver & Status Feed
+  // Preferences, Audio Foley, Screensaver & Status Feed
   preferences: MuthurPreferences;
   updatePreferences: (patch: Partial<MuthurPreferences>) => void;
+  triggerFoley: (kind: FoleyKind) => void;
   screensaverActive: boolean;
   engageScreensaver: () => void;
-  dismissScreensaver: () => void;
+  dismissScreensaver: (options?: { immediate?: boolean }) => void;
+  setBootActive: (active: boolean) => void;
   toasts: StatusLogEntry[];
   statusLogs: StatusLogEntry[];
   pushLog: (
@@ -251,11 +328,37 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
   demoApi: injectedDemoApi,
 }) => {
   const liveApiRef = useRef<LmsApi>(injectedLiveApi ?? new LiveLmsApi());
-  const demoApiRef = useRef<LmsApi>(injectedDemoApi ?? new DemoLmsApi());
+  const demoApiRef = useRef<LmsApi | null>(injectedDemoApi ?? null);
+  const demoImportPromiseRef = useRef<Promise<LmsApi> | null>(null);
+  const [demoApiInstance, setDemoApiInstance] = useState<LmsApi | null>(
+    injectedDemoApi ?? null,
+  );
+
+  const ensureDemoApi = useCallback(async (): Promise<LmsApi> => {
+    if (demoApiRef.current) return demoApiRef.current;
+    if (!demoImportPromiseRef.current) {
+      demoImportPromiseRef.current = import('../lms/demoMock').then((mod) => {
+        if (!demoApiRef.current) {
+          demoApiRef.current = new mod.DemoLmsApi();
+        }
+        setDemoApiInstance(demoApiRef.current);
+        return demoApiRef.current;
+      });
+    }
+    return demoImportPromiseRef.current;
+  }, []);
+
+  const resolveActiveApi = useCallback(async (): Promise<LmsApi> => {
+    if (isDemoModeRef.current) {
+      return ensureDemoApi();
+    }
+    return liveApiRef.current;
+  }, [ensureDemoApi]);
 
   const [preferences, setPreferencesState] = useState<MuthurPreferences>(() =>
     loadPreferences(),
   );
+  const startupPlayerParamRef = useRef<string | null>(getPlayerQueryParam());
   const [isDemoMode, setIsDemoMode] = useState<boolean>(() => isDemoQueryParamEnabled());
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>(() =>
     isDemoQueryParamEnabled() ? 'demo' : 'connecting',
@@ -267,18 +370,23 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
   const [serverStatus, setServerStatus] = useState<ServerStatus | null>(null);
   const [rescanProgress, setRescanProgress] = useState<RescanProgress | null>(null);
   const [players, setPlayers] = useState<Player[]>([]);
+  const [preferredLeaderIds, setPreferredLeaderIds] = useState<string[]>([]);
   const [activePlayerId, setActivePlayerId] = useState<string | null>(() =>
-    isDemoQueryParamEnabled() ? DEMO_INITIAL_PLAYER_ID : preferences.lastPlayerId,
+    isDemoQueryParamEnabled()
+      ? DEMO_INITIAL_PLAYER_ID
+      : (startupPlayerParamRef.current ?? preferences.lastPlayerId),
   );
   const [status, setStatus] = useState<PlaybackStatus | null>(null);
-  const [elapsedTime, setElapsedTime] = useState<number>(0);
+  const [clockVersion, setClockVersion] = useState<number>(0);
 
+  const [rootFavorites, setRootFavorites] = useState<Favorite[]>([]);
   const [cliHistory, setCliHistory] = useState<CliHistoryEntry[]>([]);
+  const [cliCommandHistory, setCliCommandHistory] = useState<string[]>([]);
   const [statusLogs, setStatusLogs] = useState<StatusLogEntry[]>([]);
   const [toasts, setToasts] = useState<StatusLogEntry[]>([]);
   const [screensaverActive, setScreensaverActive] = useState<boolean>(false);
 
-  const api = isDemoMode ? demoApiRef.current : liveApiRef.current;
+  const api = isDemoMode ? (demoApiInstance ?? liveApiRef.current) : liveApiRef.current;
 
   const activePlayerIdRef = useRef<string | null>(activePlayerId);
   activePlayerIdRef.current = activePlayerId;
@@ -296,10 +404,14 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
   isDemoModeRef.current = isDemoMode;
 
   const isScanningRef = useRef<boolean>(false);
-  isScanningRef.current = Boolean(serverStatus?.libraryStats.scanning || rescanProgress?.rescanning);
+  isScanningRef.current = Boolean(
+    serverStatus?.libraryStats.scanning || rescanProgress?.rescanning,
+  );
 
   const connectionStatusRef = useRef<ConnectionStatus>(connectionStatus);
   connectionStatusRef.current = connectionStatus;
+
+  const bootActiveRef = useRef<boolean>(preferences.bootSequence);
 
   const seekClockRef = useRef<SeekClockState>(createSeekClockState(null));
   const consecutiveFailuresRef = useRef<number>(0);
@@ -310,12 +422,36 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
   const mountedRef = useRef<boolean>(true);
   const sessionTokenRef = useRef<number>(0);
   const statusReqSeqRef = useRef<number>(0);
+  const serverReqSeqRef = useRef<number>(0);
 
   const toastTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const logSeqRef = useRef<number>(0);
   const screensaverEngagedAtRef = useRef<number>(0);
   const screensaverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastActivityMarkRef = useRef<number>(0);
+
+  // --------------------------------------------------------------------------
+  // Audio Foley & Boot State Sync
+  // --------------------------------------------------------------------------
+
+  const triggerFoley = useCallback((kind: FoleyKind) => {
+    if (!preferencesRef.current.terminalFoley) return;
+    playTerminalFoley(kind, true);
+  }, []);
+
+  const setBootActive = useCallback((active: boolean) => {
+    bootActiveRef.current = active;
+  }, []);
+
+  const getElapsedTime = useCallback((): number => {
+    if (
+      connectionStatusRef.current === 'error' ||
+      connectionStatusRef.current === 'auth_error'
+    ) {
+      return seekClockRef.current.baseTime;
+    }
+    return sampleSeekClock(seekClockRef.current, Date.now());
+  }, []);
 
   // --------------------------------------------------------------------------
   // Status Log & Toast Announcer
@@ -383,12 +519,12 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
   }, []);
 
   // --------------------------------------------------------------------------
-  // Derived Player & Multi-Room Group Views
+  // Derived Player, Sync Group & Favorites Views
   // --------------------------------------------------------------------------
 
   const syncGroups = useMemo<SyncGroup[]>(
-    () => buildSyncGroups(players, activePlayerId),
-    [players, activePlayerId],
+    () => buildSyncGroups(players, activePlayerId, preferredLeaderIds),
+    [players, activePlayerId, preferredLeaderIds],
   );
 
   const activePlayer = useMemo<Player | null>(() => {
@@ -412,6 +548,47 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
     );
   }, [syncGroups, activePlayer]);
 
+  const favoriteIdByUrl = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const fav of rootFavorites) {
+      const url = fav.url?.trim();
+      if (url) {
+        map.set(url.toLowerCase(), fav.id);
+      }
+    }
+    return map;
+  }, [rootFavorites]);
+
+  const favoriteUrls = useMemo<ReadonlySet<string>>(() => {
+    const set = new Set<string>();
+    for (const fav of rootFavorites) {
+      const url = fav.url?.trim();
+      if (url) set.add(url);
+    }
+    return set;
+  }, [rootFavorites]);
+
+  const isFavoriteUrl = useCallback(
+    (url?: string): boolean => {
+      const clean = url?.trim().toLowerCase();
+      if (!clean) return false;
+      return favoriteIdByUrl.has(clean);
+    },
+    [favoriteIdByUrl],
+  );
+
+  const refreshFavorites = useCallback(async () => {
+    try {
+      const activeApi = await resolveActiveApi();
+      const items = await activeApi.getFavorites();
+      if (mountedRef.current) {
+        setRootFavorites(items);
+      }
+    } catch {
+      // Non-fatal: favorites badge remains empty until refreshed
+    }
+  }, [resolveActiveApi]);
+
   // --------------------------------------------------------------------------
   // Timers & Reconcilers
   // --------------------------------------------------------------------------
@@ -434,8 +611,32 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
     }
   }, []);
 
+  const freezeSeekClock = useCallback(() => {
+    const now = Date.now();
+    const frozenTime = sampleSeekClock(seekClockRef.current, now);
+    seekClockRef.current = {
+      ...seekClockRef.current,
+      baseTime: frozenTime,
+      anchorMs: now,
+      rate: 0,
+    };
+    setClockVersion((v) => v + 1);
+  }, []);
+
   const reconcileActivePlayerId = useCallback((nextPlayers: Player[]): string | null => {
     if (nextPlayers.length === 0) return null;
+
+    // 1. Honor explicit `?player=<id>` startup parameter first (cross-skin switcher)
+    const startupParam = startupPlayerParamRef.current;
+    if (startupParam && !isDemoModeRef.current) {
+      const startupLower = startupParam.toLowerCase();
+      const byIdOrName =
+        nextPlayers.find((p) => p.id.toLowerCase() === startupLower) ??
+        nextPlayers.find((p) => p.name.toLowerCase() === startupLower);
+      startupPlayerParamRef.current = null;
+      if (byIdOrName) return byIdOrName.id;
+    }
+
     const current = activePlayerIdRef.current;
     if (current) {
       const exact = nextPlayers.find((p) => p.id.toLowerCase() === current.toLowerCase());
@@ -456,7 +657,7 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
     setStatus(nextStatus);
     if (!nextStatus) {
       seekClockRef.current = createSeekClockState(null);
-      setElapsedTime(0);
+      setClockVersion((v) => v + 1);
       return;
     }
     const now = Date.now();
@@ -473,7 +674,7 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
       },
       now,
     );
-    setElapsedTime(sampleSeekClock(seekClockRef.current, now));
+    setClockVersion((v) => v + 1);
 
     // Keep player snapshot in sync immediately between serverstatus polls
     setPlayers((prev) => {
@@ -515,10 +716,19 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
       }
 
       const seq = ++statusReqSeqRef.current;
-      const activeApi = isDemoModeRef.current ? demoApiRef.current : liveApiRef.current;
+      const activeApi = await resolveActiveApi();
+      const prevStatus = statusRef.current;
+      const hintWindowStart =
+        prevStatus && prevStatus.playerId.toLowerCase() === targetId.toLowerCase()
+          ? prevStatus.queueWindowStart
+          : undefined;
 
-      const nextStatus = await activeApi.getPlayerStatus(targetId);
-      if (!mountedRef.current || session !== sessionTokenRef.current || seq !== statusReqSeqRef.current) {
+      const nextStatus = await activeApi.getPlayerStatus(targetId, undefined, hintWindowStart);
+      if (
+        !mountedRef.current ||
+        session !== sessionTokenRef.current ||
+        seq !== statusReqSeqRef.current
+      ) {
         return null;
       }
 
@@ -526,18 +736,27 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
       applyPlaybackSnapshot(nextStatus);
       return nextStatus;
     },
-    [applyPlaybackSnapshot],
+    [applyPlaybackSnapshot, resolveActiveApi],
   );
 
   const scheduleReconnectRef = useRef<(reason: string) => void>(() => {});
   const startPollingLoopsRef = useRef<(session: number) => void>(() => {});
+  const rescheduleServerPollRef = useRef<(delayMs?: number) => void>(() => {});
 
   const fetchServerAndPlayers = useCallback(
-    async (expectedSession?: number): Promise<ServerStatus | null> => {
+    async (
+      expectedSession?: number,
+      options?: { skipStatusFetch?: boolean },
+    ): Promise<ServerStatus | null> => {
       const session = expectedSession ?? sessionTokenRef.current;
-      const activeApi = isDemoModeRef.current ? demoApiRef.current : liveApiRef.current;
+      const seq = ++serverReqSeqRef.current;
+      const activeApi = await resolveActiveApi();
       const srv = await activeApi.getServerStatus();
-      if (!mountedRef.current || session !== sessionTokenRef.current) {
+      if (
+        !mountedRef.current ||
+        session !== sessionTokenRef.current ||
+        seq !== serverReqSeqRef.current
+      ) {
         return null;
       }
 
@@ -561,15 +780,25 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
         }
       }
 
-      if (resolvedPlayerId && (!statusRef.current || changedPlayer)) {
-        await fetchActiveStatus(resolvedPlayerId, session);
+      if (!options?.skipStatusFetch) {
+        if (resolvedPlayerId && (!statusRef.current || changedPlayer)) {
+          await fetchActiveStatus(resolvedPlayerId, session);
+        } else if (!resolvedPlayerId) {
+          applyPlaybackSnapshot(null);
+        }
       } else if (!resolvedPlayerId) {
         applyPlaybackSnapshot(null);
       }
 
       return srv;
     },
-    [applyPlaybackSnapshot, fetchActiveStatus, reconcileActivePlayerId, updatePreferences],
+    [
+      applyPlaybackSnapshot,
+      fetchActiveStatus,
+      reconcileActivePlayerId,
+      resolveActiveApi,
+      updatePreferences,
+    ],
   );
 
   const handlePollFailure = useCallback(
@@ -577,17 +806,38 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
       if (!mountedRef.current || session !== sessionTokenRef.current || isDemoModeRef.current) {
         return;
       }
-      consecutiveFailuresRef.current += 1;
+      const decision = evaluatePollFailure(err, consecutiveFailuresRef.current, immediate);
+      consecutiveFailuresRef.current = decision.nextFailureCount;
       const msg = formatError(err);
-      if (immediate || consecutiveFailuresRef.current >= MAX_CONSECUTIVE_POLL_FAILURES) {
+
+      if (decision.kind === 'auth_error') {
+        // Invalidate session FIRST so any in-flight `.finally()` never re-arms polls
+        sessionTokenRef.current += 1;
         clearPollTimers();
+        clearReconnectTimer();
+        freezeSeekClock();
+        setReconnectAttempt(0);
+        setNextRetryAt(null);
+        setConnectionStatus('auth_error');
+        setConnectionError(msg);
+        pushLog('error', 'AUTH', `HTTP authentication required: ${msg}`);
+        return;
+      }
+
+      if (decision.kind === 'error') {
+        // P0 Offline Poll Storm fix: invalidate session BEFORE clearing timers / scheduling backoff
+        sessionTokenRef.current += 1;
+        clearPollTimers();
+        freezeSeekClock();
         setConnectionStatus('error');
         setConnectionError(msg);
         pushLog('error', 'RPC', `Uplink lost: ${msg}`);
-        scheduleReconnectRef.current(msg);
+        if (decision.scheduleReconnect) {
+          scheduleReconnectRef.current(msg);
+        }
       }
     },
-    [clearPollTimers, pushLog],
+    [clearPollTimers, clearReconnectTimer, freezeSeekClock, pushLog],
   );
 
   const connectAndStart = useCallback(
@@ -595,6 +845,10 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
       const session = ++sessionTokenRef.current;
       clearPollTimers();
       clearReconnectTimer();
+
+      if (!isDemoModeRef.current && liveApiRef.current instanceof LiveLmsApi) {
+        liveApiRef.current.resetServerCache();
+      }
 
       if (!isAutoRetry) {
         reconnectAttemptRef.current = 0;
@@ -606,12 +860,14 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
       setConnectionError(null);
 
       try {
-        const srv = await fetchServerAndPlayers(session);
+        // Eliminate duplicate fetchActiveStatus by skipping status inside fetchServerAndPlayers
+        const srv = await fetchServerAndPlayers(session, { skipStatusFetch: true });
         if (!mountedRef.current || session !== sessionTokenRef.current || !srv) return;
         if (activePlayerIdRef.current) {
           await fetchActiveStatus(activePlayerIdRef.current, session);
         }
         if (!mountedRef.current || session !== sessionTokenRef.current) return;
+        void refreshFavorites();
         pushLog(
           'success',
           isDemoModeRef.current ? 'SIM' : 'LMS',
@@ -625,7 +881,15 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
         handlePollFailure(err, session, true);
       }
     },
-    [clearPollTimers, clearReconnectTimer, fetchActiveStatus, fetchServerAndPlayers, handlePollFailure, pushLog],
+    [
+      clearPollTimers,
+      clearReconnectTimer,
+      fetchActiveStatus,
+      fetchServerAndPlayers,
+      handlePollFailure,
+      pushLog,
+      refreshFavorites,
+    ],
   );
 
   scheduleReconnectRef.current = (_reason: string) => {
@@ -651,71 +915,135 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
     const scheduleStatus = () => {
       if (statusPollTimerRef.current) {
         clearTimeout(statusPollTimerRef.current);
+        statusPollTimerRef.current = null;
       }
       if (!mountedRef.current || session !== sessionTokenRef.current) return;
+      // Suspend poll timers completely while tab is hidden
+      if (typeof document !== 'undefined' && document.hidden) return;
+
       const delay =
         statusRef.current?.mode === 'play' ? POLL_STATUS_PLAYING_MS : POLL_STATUS_IDLE_MS;
 
       statusPollTimerRef.current = setTimeout(() => {
         statusPollTimerRef.current = null;
         if (!mountedRef.current || session !== sessionTokenRef.current) return;
-        if (typeof document !== 'undefined' && document.hidden) {
-          scheduleStatus();
-          return;
-        }
+        if (typeof document !== 'undefined' && document.hidden) return;
+
         void fetchActiveStatus(undefined, session)
           .catch((err) => handlePollFailure(err, session, false))
           .finally(() => {
-            if (mountedRef.current && session === sessionTokenRef.current) {
+            if (
+              mountedRef.current &&
+              session === sessionTokenRef.current &&
+              (typeof document === 'undefined' || !document.hidden)
+            ) {
               scheduleStatus();
             }
           });
       }, delay);
     };
 
-    const scheduleServer = () => {
+    const scheduleServer = (overrideDelayMs?: number) => {
       if (serverPollTimerRef.current) {
         clearTimeout(serverPollTimerRef.current);
+        serverPollTimerRef.current = null;
       }
       if (!mountedRef.current || session !== sessionTokenRef.current) return;
-      const delay = isScanningRef.current ? POLL_SERVER_SCANNING_MS : POLL_SERVER_NORMAL_MS;
+      // Suspend poll timers completely while tab is hidden
+      if (typeof document !== 'undefined' && document.hidden) return;
+
+      const delay =
+        overrideDelayMs !== undefined
+          ? overrideDelayMs
+          : isScanningRef.current
+            ? POLL_SERVER_SCANNING_MS
+            : POLL_SERVER_NORMAL_MS;
 
       serverPollTimerRef.current = setTimeout(() => {
         serverPollTimerRef.current = null;
         if (!mountedRef.current || session !== sessionTokenRef.current) return;
-        if (typeof document !== 'undefined' && document.hidden) {
-          scheduleServer();
-          return;
-        }
+        if (typeof document !== 'undefined' && document.hidden) return;
+
         void fetchServerAndPlayers(session)
           .catch((err) => handlePollFailure(err, session, false))
           .finally(() => {
-            if (mountedRef.current && session === sessionTokenRef.current) {
+            if (
+              mountedRef.current &&
+              session === sessionTokenRef.current &&
+              (typeof document === 'undefined' || !document.hidden)
+            ) {
               scheduleServer();
             }
           });
       }, delay);
     };
 
+    rescheduleServerPollRef.current = (delayMs?: number) => {
+      if (mountedRef.current && session === sessionTokenRef.current) {
+        scheduleServer(delayMs);
+      }
+    };
+
     scheduleStatus();
     scheduleServer();
   };
 
-  // Lifecycle boot & mode switch
+  // Lifecycle boot, mode switch, visibility wake & online recovery
   useEffect(() => {
     mountedRef.current = true;
     void connectAndStart(false);
 
     const onVisibilityChange = () => {
-      if (typeof document !== 'undefined' && !document.hidden) {
-        if (connectionStatusRef.current === 'connected' || connectionStatusRef.current === 'demo') {
-          void fetchActiveStatus().catch(() => {});
-        }
+      if (typeof document === 'undefined') return;
+      if (document.hidden) {
+        clearPollTimers();
+        return;
+      }
+      const conn = connectionStatusRef.current;
+      if (conn === 'error') {
+        void connectAndStart(false);
+        return;
+      }
+      if (conn === 'connected' || conn === 'demo') {
+        const session = sessionTokenRef.current;
+        void fetchServerAndPlayers(session, { skipStatusFetch: true })
+          .then(() => {
+            if (mountedRef.current && session === sessionTokenRef.current) {
+              return fetchActiveStatus(activePlayerIdRef.current ?? undefined, session);
+            }
+            return null;
+          })
+          .catch((err) => handlePollFailure(err, session, false))
+          .finally(() => {
+            if (
+              mountedRef.current &&
+              session === sessionTokenRef.current &&
+              !document.hidden
+            ) {
+              startPollingLoopsRef.current(session);
+            }
+          });
+      }
+    };
+
+    const onOnline = () => {
+      if (isDemoModeRef.current) return;
+      if (
+        connectionStatusRef.current === 'error' ||
+        connectionStatusRef.current === 'disconnected'
+      ) {
+        pushLog('info', 'NET', 'Network interface restored — re-engaging LMS uplink', {
+          toast: false,
+        });
+        void connectAndStart(false);
       }
     };
 
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', onOnline);
     }
 
     return () => {
@@ -725,22 +1053,15 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVisibilityChange);
       }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', onOnline);
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDemoMode]);
 
-  // Smooth 250ms seek interpolation ticker
-  useEffect(() => {
-    if (status?.mode !== 'play') return;
-    const interval = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      setElapsedTime(sampleSeekClock(seekClockRef.current, Date.now()));
-    }, SEEK_TICK_MS);
-    return () => clearInterval(interval);
-  }, [status?.mode, status?.playerId, status?.currentTrack?.id]);
-
   // --------------------------------------------------------------------------
-  // Screensaver (Auto-Engage on Inactivity While Playing + Debounced Dismiss)
+  // Screensaver (Auto-Engage on Inactivity While Playing + Guarded & Immediate Esc)
   // --------------------------------------------------------------------------
 
   const engageScreensaver = useCallback(() => {
@@ -752,8 +1073,11 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
     setScreensaverActive(true);
   }, []);
 
-  const dismissScreensaver = useCallback(() => {
-    if (Date.now() - screensaverEngagedAtRef.current < SCREENSAVER_ENGAGE_GRACE_MS) {
+  const dismissScreensaver = useCallback((options?: { immediate?: boolean }) => {
+    if (
+      !options?.immediate &&
+      Date.now() - screensaverEngagedAtRef.current < SCREENSAVER_ENGAGE_GRACE_MS
+    ) {
       return;
     }
     setScreensaverActive(false);
@@ -780,19 +1104,35 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
 
     const timeoutMs = Math.max(10, preferences.screensaverTimeoutSec) * 1000;
 
+    const isAutoEngageBlocked = (): boolean => {
+      if (bootActiveRef.current) return true;
+      if (typeof document === 'undefined') return false;
+      if (document.hidden) return true;
+      if (document.querySelector('dialog[open]')) return true;
+      if (document.querySelector('[data-muthur-boot="active"]')) return true;
+      if (isFocusedElementEditable()) return true;
+      return false;
+    };
+
     const armTimer = () => {
       clearTimer();
+      if (typeof document !== 'undefined' && document.hidden) return;
       screensaverTimerRef.current = setTimeout(() => {
         screensaverTimerRef.current = null;
         if (
-          mountedRef.current &&
-          statusRef.current?.mode === 'play' &&
-          preferencesRef.current.screensaverEnabled &&
-          (typeof document === 'undefined' || !document.hidden)
+          !mountedRef.current ||
+          statusRef.current?.mode !== 'play' ||
+          !preferencesRef.current.screensaverEnabled
         ) {
-          screensaverEngagedAtRef.current = Date.now();
-          setScreensaverActive(true);
+          return;
         }
+        if (isAutoEngageBlocked()) {
+          // Re-arm cleanly instead of dying when a modal/input/boot screen is open
+          armTimer();
+          return;
+        }
+        screensaverEngagedAtRef.current = Date.now();
+        setScreensaverActive(true);
       }, timeoutMs);
     };
 
@@ -801,6 +1141,16 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
       if (now - lastActivityMarkRef.current < ACTIVITY_THROTTLE_MS) return;
       lastActivityMarkRef.current = now;
       armTimer();
+    };
+
+    const onVisibilityChange = () => {
+      if (typeof document === 'undefined') return;
+      if (document.hidden) {
+        clearTimer();
+      } else {
+        lastActivityMarkRef.current = Date.now();
+        armTimer();
+      }
     };
 
     armTimer();
@@ -814,11 +1164,17 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
     for (const evt of events) {
       window.addEventListener(evt, onUserActivity, { passive: true });
     }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
 
     return () => {
       clearTimer();
       for (const evt of events) {
         window.removeEventListener(evt, onUserActivity);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
       }
     };
   }, [
@@ -833,19 +1189,33 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
   // --------------------------------------------------------------------------
 
   const enableDemoMode = useCallback(() => {
+    sessionTokenRef.current += 1;
     clearPollTimers();
     clearReconnectTimer();
     isDemoModeRef.current = true;
     activePlayerIdRef.current = DEMO_INITIAL_PLAYER_ID;
     setActivePlayerId(DEMO_INITIAL_PLAYER_ID);
+    setPreferredLeaderIds([]);
     setIsDemoMode(true);
     pushLog('info', 'SIM', 'Switched to MU-TH-UR Offline Simulation Mode', { toast: true });
   }, [clearPollTimers, clearReconnectTimer, pushLog]);
 
   const disableDemoMode = useCallback(() => {
+    sessionTokenRef.current += 1;
     clearPollTimers();
     clearReconnectTimer();
     isDemoModeRef.current = false;
+
+    // Demo hygiene: scrub mock telemetry cleanly before connecting to live LMS
+    setStatus(null);
+    setPlayers([]);
+    setServerStatus(null);
+    setRescanProgress(null);
+    setRootFavorites([]);
+    setPreferredLeaderIds([]);
+    seekClockRef.current = createSeekClockState(null);
+    setClockVersion((v) => v + 1);
+
     activePlayerIdRef.current = preferencesRef.current.lastPlayerId;
     setActivePlayerId(preferencesRef.current.lastPlayerId);
     setIsDemoMode(false);
@@ -858,7 +1228,7 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
 
   const refreshNow = useCallback(async () => {
     try {
-      await fetchServerAndPlayers();
+      await fetchServerAndPlayers(undefined, { skipStatusFetch: true });
       await fetchActiveStatus();
     } catch (err) {
       pushLog('error', 'RPC', `Refresh failed: ${formatError(err)}`);
@@ -881,10 +1251,13 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
     async (targetPlayerId?: string, includeServer = false) => {
       try {
         if (includeServer) {
-          await fetchServerAndPlayers();
+          await fetchServerAndPlayers(undefined, { skipStatusFetch: true });
         }
         const activeId = activePlayerIdRef.current;
-        if (!targetPlayerId || (activeId && targetPlayerId.toLowerCase() === activeId.toLowerCase())) {
+        if (
+          !targetPlayerId ||
+          (activeId && targetPlayerId.toLowerCase() === activeId.toLowerCase())
+        ) {
           await fetchActiveStatus();
         } else if (!includeServer) {
           await fetchServerAndPlayers();
@@ -918,13 +1291,14 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
     async (action: PlaybackAction, playerId?: string) => {
       try {
         const target = resolveTargetPlayerId(playerId);
-        await api.playbackControl(target, action);
+        const activeApi = await resolveActiveApi();
+        await activeApi.playbackControl(target, action);
         await refreshAfterMutation(target);
       } catch (err) {
         pushLog('error', 'TRANSPORT', `Command "${action}" failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation, resolveTargetPlayerId],
+    [pushLog, refreshAfterMutation, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const seek = useCallback(
@@ -933,15 +1307,16 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
         const target = resolveTargetPlayerId(playerId);
         if (!playerId || playerId.toLowerCase() === activePlayerIdRef.current?.toLowerCase()) {
           seekClockRef.current = recordPendingSeek(seekClockRef.current, seconds, Date.now());
-          setElapsedTime(sampleSeekClock(seekClockRef.current, Date.now()));
+          setClockVersion((v) => v + 1);
         }
-        await api.seek(target, seconds);
+        const activeApi = await resolveActiveApi();
+        await activeApi.seek(target, seconds);
         await refreshAfterMutation(target);
       } catch (err) {
         pushLog('error', 'TRANSPORT', `Seek failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation, resolveTargetPlayerId],
+    [pushLog, refreshAfterMutation, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const setVolume = useCallback(
@@ -961,64 +1336,69 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
             prev ? { ...prev, volume: clamped, muted: clamped > 0 ? false : prev.muted } : prev,
           );
         }
-        await api.setVolume(target, clamped);
+        const activeApi = await resolveActiveApi();
+        await activeApi.setVolume(target, clamped);
       } catch (err) {
         pushLog('error', 'MIXER', `Volume update failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, resolveTargetPlayerId],
+    [pushLog, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const adjustVolume = useCallback(
     async (delta: number, playerId?: string) => {
       try {
         const target = resolveTargetPlayerId(playerId);
-        await api.adjustVolume(target, delta);
+        const activeApi = await resolveActiveApi();
+        await activeApi.adjustVolume(target, delta);
         await refreshAfterMutation(target);
       } catch (err) {
         pushLog('error', 'MIXER', `Volume step failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation, resolveTargetPlayerId],
+    [pushLog, refreshAfterMutation, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const setMute = useCallback(
     async (muted: boolean | 'toggle', playerId?: string) => {
       try {
         const target = resolveTargetPlayerId(playerId);
-        await api.setMute(target, muted);
+        const activeApi = await resolveActiveApi();
+        await activeApi.setMute(target, muted);
         await refreshAfterMutation(target);
       } catch (err) {
         pushLog('error', 'MIXER', `Mute toggle failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation, resolveTargetPlayerId],
+    [pushLog, refreshAfterMutation, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const setPower = useCallback(
     async (power: boolean, playerId?: string) => {
       try {
         const target = resolveTargetPlayerId(playerId);
-        await api.setPower(target, power);
+        const activeApi = await resolveActiveApi();
+        await activeApi.setPower(target, power);
         await refreshAfterMutation(target, true);
       } catch (err) {
         pushLog('error', 'POWER', `Power command failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation, resolveTargetPlayerId],
+    [pushLog, refreshAfterMutation, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const setShuffle = useCallback(
     async (mode: ShuffleMode, playerId?: string) => {
       try {
         const target = resolveTargetPlayerId(playerId);
-        await api.setShuffle(target, mode);
+        const activeApi = await resolveActiveApi();
+        await activeApi.setShuffle(target, mode);
         await refreshAfterMutation(target);
       } catch (err) {
         pushLog('error', 'TRANSPORT', `Shuffle update failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation, resolveTargetPlayerId],
+    [pushLog, refreshAfterMutation, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const cycleShuffle = useCallback(
@@ -1034,13 +1414,14 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
     async (mode: RepeatMode, playerId?: string) => {
       try {
         const target = resolveTargetPlayerId(playerId);
-        await api.setRepeat(target, mode);
+        const activeApi = await resolveActiveApi();
+        await activeApi.setRepeat(target, mode);
         await refreshAfterMutation(target);
       } catch (err) {
         pushLog('error', 'TRANSPORT', `Repeat update failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation, resolveTargetPlayerId],
+    [pushLog, refreshAfterMutation, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const cycleRepeat = useCallback(
@@ -1056,7 +1437,8 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
     async (seconds: number, playerId?: string) => {
       try {
         const target = resolveTargetPlayerId(playerId);
-        await api.setSleepTimer(target, seconds);
+        const activeApi = await resolveActiveApi();
+        await activeApi.setSleepTimer(target, seconds);
         pushLog(
           'success',
           'SLEEP',
@@ -1070,38 +1452,41 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
         pushLog('error', 'SLEEP', `Sleep timer failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation, resolveTargetPlayerId],
+    [pushLog, refreshAfterMutation, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const renamePlayer = useCallback(
     async (playerId: string, name: string) => {
       try {
-        await api.renamePlayer(playerId, name);
+        const activeApi = await resolveActiveApi();
+        await activeApi.renamePlayer(playerId, name);
         pushLog('success', 'DECK', `Renamed unit to ${name.trim()}`, { toast: true });
         await refreshAfterMutation(playerId, true);
       } catch (err) {
         pushLog('error', 'DECK', `Rename failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation],
+    [pushLog, refreshAfterMutation, resolveActiveApi],
   );
 
   const getPlayerAudioPrefs = useCallback(
     async (playerId?: string) => {
       const target = resolveTargetPlayerId(playerId);
-      return api.getPlayerAudioPrefs(target);
+      const activeApi = await resolveActiveApi();
+      return activeApi.getPlayerAudioPrefs(target);
     },
-    [api, resolveTargetPlayerId],
+    [resolveActiveApi, resolveTargetPlayerId],
   );
 
   const setPlayerAudioPrefs = useCallback(
     async (patch: Partial<PlayerAudioPrefs>, playerId?: string) => {
       const target = resolveTargetPlayerId(playerId);
-      const updated = await api.setPlayerAudioPrefs(target, patch);
-      pushLog('success', 'AUDIO', 'Player audio preferences updated', { toast: true });
+      const activeApi = await resolveActiveApi();
+      const updated = await activeApi.setPlayerAudioPrefs(target, patch);
+      pushLog('success', 'AUDIO', 'Unit calibration preferences saved', { toast: true });
       return updated;
     },
-    [api, pushLog, resolveTargetPlayerId],
+    [pushLog, resolveActiveApi, resolveTargetPlayerId],
   );
 
   // --------------------------------------------------------------------------
@@ -1110,45 +1495,51 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
 
   const executeSyncPlan = useCallback(
     async (plan: SyncOperationPlan, label: string) => {
+      const activeApi = await resolveActiveApi();
       for (const roomId of plan.toUnsync) {
-        await api.unsyncPlayer(roomId);
+        await activeApi.unsyncPlayer(roomId);
       }
       for (const op of plan.toSync) {
-        await api.syncPlayers(op.leaderPlayerId, op.joiningPlayerId);
+        await activeApi.syncPlayers(op.leaderPlayerId, op.joiningPlayerId);
       }
       pushLog('success', 'SYNC', label, { toast: true });
-      await fetchServerAndPlayers();
+      await fetchServerAndPlayers(undefined, { skipStatusFetch: true });
       await fetchActiveStatus();
     },
-    [api, fetchActiveStatus, fetchServerAndPlayers, pushLog],
+    [fetchActiveStatus, fetchServerAndPlayers, pushLog, resolveActiveApi],
   );
 
   const syncRoomToLeader = useCallback(
     async (leaderId: string, joiningId: string) => {
       try {
-        await api.syncPlayers(leaderId, joiningId);
+        const activeApi = await resolveActiveApi();
+        await activeApi.syncPlayers(leaderId, joiningId);
         pushLog('success', 'SYNC', 'Room linked to group leader', { toast: true });
-        await fetchServerAndPlayers();
+        await fetchServerAndPlayers(undefined, { skipStatusFetch: true });
         await fetchActiveStatus();
       } catch (err) {
         pushLog('error', 'SYNC', `Sync failed: ${formatError(err)}`);
       }
     },
-    [api, fetchActiveStatus, fetchServerAndPlayers, pushLog],
+    [fetchActiveStatus, fetchServerAndPlayers, pushLog, resolveActiveApi],
   );
 
   const unsyncRoom = useCallback(
     async (playerId: string) => {
       try {
-        await api.unsyncPlayer(playerId);
+        const activeApi = await resolveActiveApi();
+        await activeApi.unsyncPlayer(playerId);
+        setPreferredLeaderIds((prev) =>
+          prev.filter((id) => id.toLowerCase() !== playerId.toLowerCase()),
+        );
         pushLog('info', 'SYNC', 'Room detached from sync group', { toast: true });
-        await fetchServerAndPlayers();
+        await fetchServerAndPlayers(undefined, { skipStatusFetch: true });
         await fetchActiveStatus();
       } catch (err) {
         pushLog('error', 'SYNC', `Unsync failed: ${formatError(err)}`);
       }
     },
-    [api, fetchActiveStatus, fetchServerAndPlayers, pushLog],
+    [fetchActiveStatus, fetchServerAndPlayers, pushLog, resolveActiveApi],
   );
 
   const toggleRoomSync = useCallback(
@@ -1171,7 +1562,18 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
       try {
         const plan = planLeaderSwitch(playersRef.current, memberIds, newLeaderId);
         if (!plan.effectiveLeaderId) return;
-        await executeSyncPlan(plan, 'Group leader reassigned');
+        const memberSet = new Set(memberIds.map((id) => id.toLowerCase()));
+        setPreferredLeaderIds((prev) => [
+          ...prev.filter((id) => !memberSet.has(id.toLowerCase())),
+          plan.effectiveLeaderId!,
+        ]);
+        if (plan.toUnsync.length > 0 || plan.toSync.length > 0) {
+          await executeSyncPlan(plan, 'Group leader reassigned (playback preserved)');
+        } else {
+          pushLog('success', 'SYNC', 'Group leader reassigned (playback preserved)', {
+            toast: true,
+          });
+        }
         selectPlayer(plan.effectiveLeaderId);
       } catch (err) {
         pushLog('error', 'SYNC', `Leader switch failed: ${formatError(err)}`);
@@ -1185,6 +1587,7 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
       try {
         const plan = planGroupAll(playersRef.current, leaderId ?? activePlayerIdRef.current);
         if (!plan.effectiveLeaderId) return;
+        setPreferredLeaderIds([plan.effectiveLeaderId]);
         await executeSyncPlan(plan, 'All rooms synced (ship-wide broadcast)');
       } catch (err) {
         pushLog('error', 'SYNC', `Group all failed: ${formatError(err)}`);
@@ -1197,6 +1600,7 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
     try {
       const plan = planUngroupAll(playersRef.current);
       if (plan.toUnsync.length === 0) return;
+      setPreferredLeaderIds([]);
       await executeSyncPlan(plan, 'All sync groups dissolved');
     } catch (err) {
       pushLog('error', 'SYNC', `Ungroup all failed: ${formatError(err)}`);
@@ -1206,36 +1610,66 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
   const setGroupMasterVolume = useCallback(
     async (baseVolumes: Record<string, number>, targetMasterVolume: number) => {
       try {
-        const nextMap = computeProportionalGroupVolumes(baseVolumes, targetMasterVolume);
+        // Exclude muted rooms from proportional scaling so muted rooms stay muted
+        // and never drag down unmuted room volumes when master moves UP
+        const mutedIds = playersRef.current.filter((p) => p.muted).map((p) => p.id);
+        const nextMap = computeProportionalGroupVolumes(
+          baseVolumes,
+          targetMasterVolume,
+          mutedIds,
+        );
         const entries = Object.entries(nextMap);
         if (entries.length === 0) return;
 
+        const nextByLower = new Map<string, number>();
+        for (const [id, vol] of entries) {
+          nextByLower.set(id.toLowerCase(), vol);
+        }
+
         setPlayers((prev) =>
           prev.map((p) => {
-            const nextVol = nextMap[p.id];
+            const nextVol = nextByLower.get(p.id.toLowerCase());
             if (nextVol === undefined) return p;
             return { ...p, volume: nextVol, muted: nextVol > 0 ? false : p.muted };
           }),
         );
 
-        await Promise.all(entries.map(([id, vol]) => api.setVolume(id, vol)));
+        // Optimistically update status.volume alongside players
+        if (statusRef.current) {
+          const activeNextVol = nextByLower.get(statusRef.current.playerId.toLowerCase());
+          if (activeNextVol !== undefined) {
+            setStatus((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    volume: activeNextVol,
+                    muted: activeNextVol > 0 ? false : prev.muted,
+                  }
+                : prev,
+            );
+          }
+        }
+
+        const activeApi = await resolveActiveApi();
+        await Promise.all(entries.map(([id, vol]) => activeApi.setVolume(id, vol)));
       } catch (err) {
         pushLog('error', 'MIXER', `Group master volume failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog],
+    [pushLog, resolveActiveApi],
   );
 
   const setGroupMute = useCallback(
     async (memberIds: string[], muted: boolean) => {
       try {
-        await Promise.all(memberIds.map((id) => api.setMute(id, muted)));
+        const activeApi = await resolveActiveApi();
+        await Promise.all(memberIds.map((id) => activeApi.setMute(id, muted)));
         await refreshAfterMutation(undefined, true);
       } catch (err) {
         pushLog('error', 'MIXER', `Group mute failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation],
+    [pushLog, refreshAfterMutation, resolveActiveApi],
   );
 
   const saveRoomPreset = useCallback(
@@ -1270,21 +1704,31 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
         }
         await executeSyncPlan(plan, `Applied room preset "${preset.name}"`);
         if (preset.memberVolumes) {
-          const onlineIds = new Set(
-            playersRef.current.filter((p) => p.connected).map((p) => p.id),
+          const onlineByLower = new Map<string, string>(
+            playersRef.current
+              .filter((p) => p.connected)
+              .map((p) => [p.id.toLowerCase(), p.id]),
           );
-          await Promise.all(
-            Object.entries(preset.memberVolumes)
-              .filter(([id]) => onlineIds.has(id))
-              .map(([id, vol]) => api.setVolume(id, vol)),
-          );
+          const volumeOps = Object.entries(preset.memberVolumes)
+            .map(([rawId, vol]) => {
+              const canonical = onlineByLower.get(rawId.toLowerCase());
+              return canonical ? ([canonical, vol] as const) : null;
+            })
+            .filter((entry): entry is readonly [string, number] => entry !== null);
+
+          if (volumeOps.length > 0) {
+            const activeApi = await resolveActiveApi();
+            await Promise.all(volumeOps.map(([id, vol]) => activeApi.setVolume(id, vol)));
+            // Refresh players immediately after restoring preset volumes
+            await fetchServerAndPlayers(undefined, { skipStatusFetch: true });
+          }
         }
         selectPlayer(plan.effectiveLeaderId);
       } catch (err) {
         pushLog('error', 'PRESET', `Apply preset failed: ${formatError(err)}`);
       }
     },
-    [api, executeSyncPlan, pushLog, selectPlayer],
+    [executeSyncPlan, fetchServerAndPlayers, pushLog, resolveActiveApi, selectPlayer],
   );
 
   const deleteRoomPreset = useCallback(
@@ -1305,60 +1749,65 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
     async (index: number, playerId?: string) => {
       try {
         const target = resolveTargetPlayerId(playerId);
-        await api.jumpToQueueIndex(target, index);
+        const activeApi = await resolveActiveApi();
+        await activeApi.jumpToQueueIndex(target, index);
         await refreshAfterMutation(target);
       } catch (err) {
         pushLog('error', 'QUEUE', `Jump to track #${index + 1} failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation, resolveTargetPlayerId],
+    [pushLog, refreshAfterMutation, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const moveQueueItem = useCallback(
     async (fromIndex: number, toIndex: number, playerId?: string) => {
       try {
         const target = resolveTargetPlayerId(playerId);
-        await api.moveQueueItem(target, fromIndex, toIndex);
+        const activeApi = await resolveActiveApi();
+        await activeApi.moveQueueItem(target, fromIndex, toIndex);
         await refreshAfterMutation(target);
       } catch (err) {
         pushLog('error', 'QUEUE', `Move queue item failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation, resolveTargetPlayerId],
+    [pushLog, refreshAfterMutation, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const removeQueueIndex = useCallback(
     async (index: number, playerId?: string) => {
       try {
         const target = resolveTargetPlayerId(playerId);
-        await api.removeQueueIndex(target, index);
+        const activeApi = await resolveActiveApi();
+        await activeApi.removeQueueIndex(target, index);
         await refreshAfterMutation(target);
       } catch (err) {
         pushLog('error', 'QUEUE', `Remove queue item failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation, resolveTargetPlayerId],
+    [pushLog, refreshAfterMutation, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const clearQueue = useCallback(
     async (playerId?: string) => {
       try {
         const target = resolveTargetPlayerId(playerId);
-        await api.clearQueue(target);
+        const activeApi = await resolveActiveApi();
+        await activeApi.clearQueue(target);
         pushLog('info', 'QUEUE', 'Playback queue cleared', { toast: true });
         await refreshAfterMutation(target);
       } catch (err) {
         pushLog('error', 'QUEUE', `Clear queue failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation, resolveTargetPlayerId],
+    [pushLog, refreshAfterMutation, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const saveQueueAsPlaylist = useCallback(
     async (name: string, playerId?: string) => {
       try {
         const target = resolveTargetPlayerId(playerId);
-        await api.saveQueueAsPlaylist(target, name);
+        const activeApi = await resolveActiveApi();
+        await activeApi.saveQueueAsPlaylist(target, name);
         pushLog('success', 'QUEUE', `Saved queue as playlist "${name.trim()}"`, {
           toast: true,
         });
@@ -1366,58 +1815,120 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
         pushLog('error', 'QUEUE', `Save playlist failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, resolveTargetPlayerId],
+    [pushLog, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const loadQueueSlice = useCallback(
     async (start: number, limit = 100, playerId?: string) => {
       const target = resolveTargetPlayerId(playerId);
-      return api.getQueueSlice(target, start, limit);
+      const activeApi = await resolveActiveApi();
+      return activeApi.getQueueSlice(target, start, limit);
     },
-    [api, resolveTargetPlayerId],
+    [resolveActiveApi, resolveTargetPlayerId],
   );
 
   // --------------------------------------------------------------------------
-  // Vault / Library & XMLBrowser Actions
+  // Vault / Library, Favorites & XMLBrowser Actions
   // --------------------------------------------------------------------------
 
   const getAlbums = useCallback(
-    (options?: AlbumQueryOptions) => api.getAlbums(options),
-    [api],
+    async (options?: AlbumQueryOptions) => (await resolveActiveApi()).getAlbums(options),
+    [resolveActiveApi],
   );
-  const getAlbumTracks = useCallback((albumId: string) => api.getAlbumTracks(albumId), [api]);
+  const getAlbumTracks = useCallback(
+    async (albumId: string) => (await resolveActiveApi()).getAlbumTracks(albumId),
+    [resolveActiveApi],
+  );
   const getArtists = useCallback(
-    (start?: number, limit?: number, search?: string) => api.getArtists(start, limit, search),
-    [api],
+    async (start?: number, limit?: number, search?: string) =>
+      (await resolveActiveApi()).getArtists(start, limit, search),
+    [resolveActiveApi],
   );
   const getGenres = useCallback(
-    (start?: number, limit?: number) => api.getGenres(start, limit),
-    [api],
+    async (start?: number, limit?: number) => (await resolveActiveApi()).getGenres(start, limit),
+    [resolveActiveApi],
   );
   const getPlaylists = useCallback(
-    (start?: number, limit?: number) => api.getPlaylists(start, limit),
-    [api],
+    async (start?: number, limit?: number) =>
+      (await resolveActiveApi()).getPlaylists(start, limit),
+    [resolveActiveApi],
   );
   const getPlaylistTracks = useCallback(
-    (playlistId: string) => api.getPlaylistTracks(playlistId),
-    [api],
+    async (playlistId: string) => (await resolveActiveApi()).getPlaylistTracks(playlistId),
+    [resolveActiveApi],
   );
-  const getFavorites = useCallback((itemId?: string) => api.getFavorites(itemId), [api]);
-  const getMusicFolder = useCallback((folderId?: string) => api.getMusicFolder(folderId), [api]);
+  const getFavorites = useCallback(
+    async (itemId?: string) => (await resolveActiveApi()).getFavorites(itemId),
+    [resolveActiveApi],
+  );
+  const getMusicFolder = useCallback(
+    async (folderId?: string) => (await resolveActiveApi()).getMusicFolder(folderId),
+    [resolveActiveApi],
+  );
   const searchLibrary = useCallback(
-    (term: string, limit?: number) => api.search(term, limit),
-    [api],
+    async (term: string, limit?: number) => (await resolveActiveApi()).search(term, limit),
+    [resolveActiveApi],
+  );
+
+  const addFavorite = useCallback(
+    async (url: string, title: string, icon?: string) => {
+      try {
+        const activeApi = await resolveActiveApi();
+        await activeApi.addFavorite(url, title, icon);
+        pushLog('success', 'FAV', `Pinned "${title}" to Favorites`, { toast: true });
+        await refreshFavorites();
+      } catch (err) {
+        pushLog('error', 'FAV', `Add favorite failed: ${formatError(err)}`);
+      }
+    },
+    [pushLog, refreshFavorites, resolveActiveApi],
+  );
+
+  const deleteFavorite = useCallback(
+    async (itemId: string) => {
+      try {
+        const activeApi = await resolveActiveApi();
+        await activeApi.deleteFavorite(itemId);
+        pushLog('info', 'FAV', 'Removed item from Favorites', { toast: true });
+        await refreshFavorites();
+      } catch (err) {
+        pushLog('error', 'FAV', `Remove favorite failed: ${formatError(err)}`);
+      }
+    },
+    [pushLog, refreshFavorites, resolveActiveApi],
+  );
+
+  const toggleFavorite = useCallback(
+    async (item: FavoriteToggleTarget) => {
+      const cleanUrl = item.url?.trim();
+      if (!cleanUrl) {
+        pushLog('warn', 'FAV', 'Item has no playable URL to bookmark', { toast: true });
+        return;
+      }
+      const existingId = favoriteIdByUrl.get(cleanUrl.toLowerCase());
+      if (existingId) {
+        await deleteFavorite(existingId);
+      } else {
+        await addFavorite(cleanUrl, item.title, item.icon);
+      }
+    },
+    [addFavorite, deleteFavorite, favoriteIdByUrl, pushLog],
   );
 
   const queueAlbum = useCallback(
     async (albumId: string, cmd: QueueCommand = 'load', playerId?: string) => {
       try {
         const target = resolveTargetPlayerId(playerId);
-        await api.queueAlbum(target, albumId, cmd);
+        const activeApi = await resolveActiveApi();
+        await activeApi.queueAlbum(target, albumId, cmd);
         pushLog(
           'success',
           'VAULT',
-          cmd === 'load' ? 'Album loaded to deck' : cmd === 'insert' ? 'Album queued next' : 'Album appended to queue',
+          cmd === 'load'
+            ? 'Album loaded to deck'
+            : cmd === 'insert'
+              ? 'Album queued next'
+              : 'Album appended to queue',
           { toast: true },
         );
         await refreshAfterMutation(target);
@@ -1425,14 +1936,15 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
         pushLog('error', 'VAULT', `Album command failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation, resolveTargetPlayerId],
+    [pushLog, refreshAfterMutation, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const playAlbumFromTrack = useCallback(
     async (albumId: string, trackIndex: number, playerId?: string) => {
       try {
         const target = resolveTargetPlayerId(playerId);
-        await api.playAlbumFromTrack(target, albumId, trackIndex);
+        const activeApi = await resolveActiveApi();
+        await activeApi.playAlbumFromTrack(target, albumId, trackIndex);
         pushLog('success', 'VAULT', `Loaded album starting at track #${trackIndex + 1}`, {
           toast: true,
         });
@@ -1441,46 +1953,70 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
         pushLog('error', 'VAULT', `Album track playback failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation, resolveTargetPlayerId],
+    [pushLog, refreshAfterMutation, resolveActiveApi, resolveTargetPlayerId],
+  );
+
+  const playPlaylistFromTrack = useCallback(
+    async (playlistId: string, trackIndex: number, playerId?: string) => {
+      try {
+        const target = resolveTargetPlayerId(playerId);
+        const activeApi = await resolveActiveApi();
+        await activeApi.playPlaylistFromTrack(target, playlistId, trackIndex);
+        pushLog('success', 'VAULT', `Loaded playlist starting at track #${trackIndex + 1}`, {
+          toast: true,
+        });
+        await refreshAfterMutation(target);
+      } catch (err) {
+        pushLog('error', 'VAULT', `Playlist track playback failed: ${formatError(err)}`);
+      }
+    },
+    [pushLog, refreshAfterMutation, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const queueArtist = useCallback(
     async (artistId: string, cmd: QueueCommand = 'load', playerId?: string) => {
       try {
         const target = resolveTargetPlayerId(playerId);
-        await api.queueArtist(target, artistId, cmd);
+        const activeApi = await resolveActiveApi();
+        await activeApi.queueArtist(target, artistId, cmd);
         pushLog('success', 'VAULT', 'Artist tracks queued', { toast: true });
         await refreshAfterMutation(target);
       } catch (err) {
         pushLog('error', 'VAULT', `Artist command failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation, resolveTargetPlayerId],
+    [pushLog, refreshAfterMutation, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const queueGenre = useCallback(
     async (genreId: string, cmd: QueueCommand = 'load', playerId?: string) => {
       try {
         const target = resolveTargetPlayerId(playerId);
-        await api.queueGenre(target, genreId, cmd);
+        const activeApi = await resolveActiveApi();
+        await activeApi.queueGenre(target, genreId, cmd);
         pushLog('success', 'VAULT', 'Genre tracks queued', { toast: true });
         await refreshAfterMutation(target);
       } catch (err) {
         pushLog('error', 'VAULT', `Genre command failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation, resolveTargetPlayerId],
+    [pushLog, refreshAfterMutation, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const queueTrack = useCallback(
     async (trackId: string, cmd: QueueCommand = 'load', playerId?: string) => {
       try {
         const target = resolveTargetPlayerId(playerId);
-        await api.queueTrack(target, trackId, cmd);
+        const activeApi = await resolveActiveApi();
+        await activeApi.queueTrack(target, trackId, cmd);
         pushLog(
           'success',
           'VAULT',
-          cmd === 'load' ? 'Track loaded' : cmd === 'insert' ? 'Track queued next' : 'Track added to queue',
+          cmd === 'load'
+            ? 'Track loaded'
+            : cmd === 'insert'
+              ? 'Track queued next'
+              : 'Track added to queue',
           { toast: true },
         );
         await refreshAfterMutation(target);
@@ -1488,63 +2024,67 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
         pushLog('error', 'VAULT', `Track command failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation, resolveTargetPlayerId],
+    [pushLog, refreshAfterMutation, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const queuePlaylist = useCallback(
     async (playlistId: string, cmd: QueueCommand = 'load', playerId?: string) => {
       try {
         const target = resolveTargetPlayerId(playerId);
-        await api.queuePlaylist(target, playlistId, cmd);
+        const activeApi = await resolveActiveApi();
+        await activeApi.queuePlaylist(target, playlistId, cmd);
         pushLog('success', 'VAULT', 'Playlist dispatched to player', { toast: true });
         await refreshAfterMutation(target);
       } catch (err) {
         pushLog('error', 'VAULT', `Playlist command failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation, resolveTargetPlayerId],
+    [pushLog, refreshAfterMutation, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const playFavorite = useCallback(
     async (favoriteId: string, cmd: QueueCommand = 'load', playerId?: string) => {
       try {
         const target = resolveTargetPlayerId(playerId);
-        await api.playFavorite(target, favoriteId, cmd);
+        const activeApi = await resolveActiveApi();
+        await activeApi.playFavorite(target, favoriteId, cmd);
         pushLog('success', 'VAULT', 'Favorite dispatched to player', { toast: true });
         await refreshAfterMutation(target);
       } catch (err) {
         pushLog('error', 'VAULT', `Favorite command failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation, resolveTargetPlayerId],
+    [pushLog, refreshAfterMutation, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const playFolderItem = useCallback(
     async (item: MusicFolderItem, cmd: QueueCommand = 'load', playerId?: string) => {
       try {
         const target = resolveTargetPlayerId(playerId);
-        await api.playFolderItem(target, item, cmd);
+        const activeApi = await resolveActiveApi();
+        await activeApi.playFolderItem(target, item, cmd);
         pushLog('success', 'VAULT', `Loaded "${item.name}"`, { toast: true });
         await refreshAfterMutation(target);
       } catch (err) {
         pushLog('error', 'VAULT', `Folder playback failed: ${formatError(err)}`);
       }
     },
-    [api, pushLog, refreshAfterMutation, resolveTargetPlayerId],
+    [pushLog, refreshAfterMutation, resolveActiveApi, resolveTargetPlayerId],
   );
 
   const getAppsAndRadios = useCallback(
-    (playerId?: string) => api.getAppsAndRadios(playerId ?? activePlayerIdRef.current ?? ''),
-    [api],
+    async (playerId?: string) =>
+      (await resolveActiveApi()).getAppsAndRadios(playerId ?? activePlayerIdRef.current ?? ''),
+    [resolveActiveApi],
   );
 
   const browseXmlBrowser = useCallback(
-    (cmd: string, options?: XmlBrowserBrowseOptions) =>
-      api.browseXmlBrowser(cmd, {
+    async (cmd: string, options?: XmlBrowserBrowseOptions) =>
+      (await resolveActiveApi()).browseXmlBrowser(cmd, {
         ...options,
         playerId: options?.playerId ?? activePlayerIdRef.current ?? '',
       }),
-    [api],
+    [resolveActiveApi],
   );
 
   const executeXmlBrowserAction = useCallback(
@@ -1554,9 +2094,20 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
       searchTerm?: string,
       playerId?: string,
     ): Promise<XmlBrowserPage | void> => {
+      const target = playerId ?? activePlayerIdRef.current ?? playersRef.current[0]?.id ?? '';
+      // Guard 0-player playback actions cleanly (never send '' with false green toast)
+      if (action !== 'go' && !target) {
+        pushLog('warn', 'RELAY', 'No active LMS player available for playback', { toast: true });
+        return;
+      }
       try {
-        const target = playerId ?? activePlayerIdRef.current ?? '';
-        const maybePage = await api.executeXmlBrowserAction(target, item, action, searchTerm);
+        const activeApi = await resolveActiveApi();
+        const maybePage = await activeApi.executeXmlBrowserAction(
+          target,
+          item,
+          action,
+          searchTerm,
+        );
         if (action !== 'go') {
           pushLog('success', 'RELAY', `${action.toUpperCase()}: ${item.name}`, { toast: true });
           await refreshAfterMutation(target || undefined);
@@ -1567,7 +2118,7 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
         throw err;
       }
     },
-    [api, pushLog, refreshAfterMutation],
+    [pushLog, refreshAfterMutation, resolveActiveApi],
   );
 
   // --------------------------------------------------------------------------
@@ -1577,7 +2128,9 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
   const triggerRescan = useCallback(
     async (mode: 'rescan' | 'wipecache' = 'rescan') => {
       try {
-        await api.triggerRescan(mode);
+        const activeApi = await resolveActiveApi();
+        await activeApi.triggerRescan(mode);
+        isScanningRef.current = true;
         pushLog(
           'warn',
           'SCANNER',
@@ -1586,35 +2139,65 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
             : 'Incremental library rescan initiated',
           { toast: true },
         );
-        setTimeout(() => {
-          void fetchServerAndPlayers().catch(() => {});
-        }, 400);
+        // Immediately reschedule serverPollTimerRef to fast scanning cadence
+        rescheduleServerPollRef.current(400);
       } catch (err) {
         pushLog('error', 'SCANNER', `Rescan failed: ${formatError(err)}`);
       }
     },
-    [api, fetchServerAndPlayers, pushLog],
+    [pushLog, resolveActiveApi],
   );
 
   const abortRescan = useCallback(async () => {
     try {
-      await api.abortRescan();
+      const activeApi = await resolveActiveApi();
+      await activeApi.abortRescan();
       pushLog('info', 'SCANNER', 'Library rescan aborted', { toast: true });
-      await fetchServerAndPlayers();
+      await fetchServerAndPlayers(undefined, { skipStatusFetch: true });
     } catch (err) {
       pushLog('error', 'SCANNER', `Abort scan failed: ${formatError(err)}`);
     }
-  }, [api, fetchServerAndPlayers, pushLog]);
+  }, [fetchServerAndPlayers, pushLog, resolveActiveApi]);
 
   const executeCli = useCallback(
     async (rawInput: string): Promise<CliHistoryEntry> => {
       const startedAt = Date.now();
       const id = `cli-${startedAt}-${Math.random().toString(36).slice(2, 6)}`;
+      const trimmed = rawInput.trim();
+      if (trimmed) {
+        setCliCommandHistory((prev) =>
+          [trimmed, ...prev.filter((c) => c !== trimmed)].slice(0, MAX_CLI_COMMAND_HISTORY),
+        );
+      }
+
+      const cliOpts = {
+        activePlayerId: activePlayerIdRef.current,
+        knownPlayerIds: playersRef.current.map((p) => p.id),
+      };
+
       try {
-        const res = await api.executeRawCli(rawInput, {
-          activePlayerId: activePlayerIdRef.current,
-          knownPlayerIds: playersRef.current.map((p) => p.id),
-        });
+        const parsed = parseCliCommand(rawInput, cliOpts);
+        if (!parsed.isServerCommand && !parsed.playerId) {
+          const warnMsg =
+            parsed.warning ??
+            'No active player selected for player-scoped command (prefix with "-" or "@server" for server scope)';
+          pushLog('warn', 'CLI', warnMsg, { toast: true });
+          const entry: CliHistoryEntry = {
+            id,
+            timestamp: Date.now(),
+            rawInput,
+            playerId: '',
+            command: parsed.command,
+            ok: false,
+            error: warnMsg,
+            durationMs: Math.max(0, Date.now() - startedAt),
+          };
+          setCliHistory((prev) => [...prev.slice(-(MAX_CLI_HISTORY - 1)), entry]);
+          return entry;
+        }
+
+        const activeApi = await resolveActiveApi();
+        const res = await activeApi.executeRawCli(rawInput, cliOpts);
         const entry: CliHistoryEntry = {
           id,
           timestamp: Date.now(),
@@ -1626,8 +2209,20 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
           durationMs: res.durationMs,
         };
         setCliHistory((prev) => [...prev.slice(-(MAX_CLI_HISTORY - 1)), entry]);
-        // Refresh state after CLI execution in case the user mutated playback/sync/mixer
-        void refreshAfterMutation(res.playerId || undefined, res.command[0] === 'sync');
+
+        const verb = String(res.command[0] ?? '').toLowerCase();
+        const includeServer =
+          verb === 'sync' ||
+          verb === 'power' ||
+          verb === 'name' ||
+          verb === 'rescan' ||
+          verb === 'wipecache' ||
+          verb === 'abortscan';
+        void refreshAfterMutation(res.playerId || undefined, includeServer);
+        if (verb === 'rescan' || verb === 'wipecache') {
+          isScanningRef.current = true;
+          rescheduleServerPollRef.current(400);
+        }
         return entry;
       } catch (err) {
         const entry: CliHistoryEntry = {
@@ -1644,7 +2239,7 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
         return entry;
       }
     },
-    [api, refreshAfterMutation],
+    [pushLog, refreshAfterMutation, resolveActiveApi],
   );
 
   const clearCliHistory = useCallback(() => {
@@ -1652,7 +2247,7 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
   }, []);
 
   // --------------------------------------------------------------------------
-  // Context Value Memo
+  // Context Value Memo (ZERO 4 Hz elapsedTime dependency!)
   // --------------------------------------------------------------------------
 
   const value = useMemo<LmsContextValue>(
@@ -1689,7 +2284,7 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
       renamePlayer,
 
       status,
-      elapsedTime,
+      getElapsedTime,
       playbackControl,
       seek,
       setVolume,
@@ -1718,10 +2313,17 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
       getPlaylists,
       getPlaylistTracks,
       getFavorites,
+      favoriteUrls,
+      isFavoriteUrl,
+      refreshFavorites,
+      addFavorite,
+      deleteFavorite,
+      toggleFavorite,
       getMusicFolder,
       searchLibrary,
       queueAlbum,
       playAlbumFromTrack,
+      playPlaylistFromTrack,
       queueArtist,
       queueGenre,
       queueTrack,
@@ -1735,14 +2337,17 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
       triggerRescan,
       abortRescan,
       cliHistory,
+      cliCommandHistory,
       executeCli,
       clearCliHistory,
 
       preferences,
       updatePreferences,
+      triggerFoley,
       screensaverActive,
       engageScreensaver,
       dismissScreensaver,
+      setBootActive,
       toasts,
       statusLogs,
       pushLog,
@@ -1782,7 +2387,7 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
       deleteRoomPreset,
       renamePlayer,
       status,
-      elapsedTime,
+      getElapsedTime,
       playbackControl,
       seek,
       setVolume,
@@ -1809,10 +2414,17 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
       getPlaylists,
       getPlaylistTracks,
       getFavorites,
+      favoriteUrls,
+      isFavoriteUrl,
+      refreshFavorites,
+      addFavorite,
+      deleteFavorite,
+      toggleFavorite,
       getMusicFolder,
       searchLibrary,
       queueAlbum,
       playAlbumFromTrack,
+      playPlaylistFromTrack,
       queueArtist,
       queueGenre,
       queueTrack,
@@ -1825,13 +2437,16 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
       triggerRescan,
       abortRescan,
       cliHistory,
+      cliCommandHistory,
       executeCli,
       clearCliHistory,
       preferences,
       updatePreferences,
+      triggerFoley,
       screensaverActive,
       engageScreensaver,
       dismissScreensaver,
+      setBootActive,
       toasts,
       statusLogs,
       pushLog,
@@ -1841,7 +2456,22 @@ export const LmsProvider: React.FC<LmsProviderProps> = ({
     ],
   );
 
-  return <LmsContext.Provider value={value}>{children}</LmsContext.Provider>;
+  const clockTicking =
+    status?.mode === 'play' &&
+    connectionStatus !== 'error' &&
+    connectionStatus !== 'auth_error';
+
+  return (
+    <LmsContext.Provider value={value}>
+      <PlaybackClockProvider
+        seekClockRef={seekClockRef}
+        ticking={clockTicking}
+        clockVersion={clockVersion}
+      >
+        {children}
+      </PlaybackClockProvider>
+    </LmsContext.Provider>
+  );
 };
 
 export function useLms(): LmsContextValue {

@@ -162,8 +162,9 @@ export const BootSequenceOverlay: React.FC<BootSequenceOverlayProps> = ({
     <div
       role="region"
       aria-label="MU-TH-UR 6000 mainframe boot diagnostics"
+      data-muthur-boot="active"
       onClick={finish}
-      className="fixed inset-0 z-[60] flex items-center justify-center p-4 sm:p-8 bg-[#030805] text-[#33FF66] muthur-crt-overlay-active cursor-pointer select-none"
+      className="fixed inset-0 z-[60] flex items-center justify-center p-4 sm:p-8 bg-crt-bg text-p39-primary muthur-crt-overlay-active cursor-pointer select-none"
     >
       <div className="muthur-crt-scanlines" aria-hidden="true" />
       <div className="muthur-crt-vignette" aria-hidden="true" />
@@ -173,17 +174,17 @@ export const BootSequenceOverlay: React.FC<BootSequenceOverlayProps> = ({
         className="relative z-10 w-full max-w-2xl muthur-panel p-5 sm:p-7 flex flex-col gap-5 cursor-default"
       >
         {/* Header bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1C5C31] pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-p39-border pb-3">
           <div className="flex items-center gap-2.5">
             <span
               aria-hidden="true"
-              className="inline-block w-2.5 h-2.5 rounded-full bg-[#33FF66] shadow-[0_0_8px_#33FF66]"
+              className="inline-block w-2.5 h-2.5 rounded-full bg-p39-primary shadow-[0_0_8px_var(--p39-primary)]"
             />
-            <span className="muthur-display text-sm sm:text-base text-[#9EF7B8]">
+            <span className="muthur-display text-sm sm:text-base text-p39-bright">
               MU-TH-UR 6000 // SYSTEM POST
             </span>
           </div>
-          <span className="muthur-display text-xs text-[#52B872] muthur-tabular">
+          <span className="muthur-display text-xs text-p39-secondary muthur-tabular">
             SEQ {String(visibleCount).padStart(2, '0')}/
             {String(BOOT_LINES.length).padStart(2, '0')} // {progressPct}%
           </span>
@@ -200,8 +201,8 @@ export const BootSequenceOverlay: React.FC<BootSequenceOverlayProps> = ({
               line.tone === 'amber'
                 ? 'text-[#FFB000]'
                 : line.tone === 'bright'
-                  ? 'text-[#9EF7B8]'
-                  : 'text-[#33FF66]';
+                  ? 'text-p39-bright'
+                  : 'text-p39-primary';
 
             return (
               <div
@@ -222,7 +223,7 @@ export const BootSequenceOverlay: React.FC<BootSequenceOverlayProps> = ({
                     className={`shrink-0 muthur-display text-xs ${
                       line.tone === 'amber'
                         ? 'text-[#FFE48F]'
-                        : 'text-[#9EF7B8]'
+                        : 'text-p39-bright'
                     }`}
                   >
                     {line.tag}
@@ -237,20 +238,20 @@ export const BootSequenceOverlay: React.FC<BootSequenceOverlayProps> = ({
         <div className="space-y-1.5">
           <div
             aria-hidden="true"
-            className="w-full h-2 bg-[#07160D] border border-[#1C5C31] rounded-[2px] overflow-hidden"
+            className="w-full h-2 bg-crt-panel-elev border border-p39-border rounded-[2px] overflow-hidden"
           >
             <div
-              className="h-full bg-[#33FF66] transition-[width] duration-200 ease-out"
+              className="h-full bg-p39-primary transition-[width] duration-200 ease-out"
               style={{ width: `${progressPct}%` }}
             />
           </div>
-          <p className="text-[0.7rem] text-[#52B872] muthur-display">
+          <p className="text-[0.7rem] text-p39-secondary muthur-display">
             PRESS SPACE, ENTER, ESC, OR CLICK ANYWHERE TO BYPASS POST
           </p>
         </div>
 
         {/* Controls */}
-        <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1 border-t border-[#1C5C31]/70">
+        <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1 border-t border-p39-border/70">
           {onDisableFuture && (
             <button
               type="button"

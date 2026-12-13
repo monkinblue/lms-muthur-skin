@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 /* ============================================================================
- * MU-TH-UR 6000 // INTERFACE 2037 — 1979 CRT Design System
- * Palette grounded in alienarcade.net P39 phosphor green + WCAG AA contrast
+ * MU-TH-UR 6000 // INTERFACE 2037 — 1979 CRT Design System (v1.1.0)
+ * Phosphor Profiles: P39 Green (default), P3 Amber, P4 Lab White — WCAG AA+
  * Compliant with Modern Web Guidance (native dialog, range, scrollbars, motion)
  * ============================================================================ */
 
@@ -34,7 +34,8 @@
   --color-accent-cyan: #4CEEFF;
 }
 
-:root {
+:root,
+:root[data-phosphor='green'] {
   color-scheme: dark;
 
   /* Typography */
@@ -46,6 +47,8 @@
   --crt-bg: #030805;
   --crt-panel: #050D08;
   --crt-panel-elev: #07160D;
+  --crt-panel-grad-top: rgba(7, 22, 13, 0.92);
+  --crt-panel-grad-bot: rgba(5, 13, 8, 0.96);
 
   /* Molded 1979 Industrial Plastic Chassis */
   --chassis-dark: #0A0D0B;
@@ -65,6 +68,26 @@
   --p39-glow: rgba(51, 255, 102, 0.25);
   --p39-glow-strong: rgba(51, 255, 102, 0.48);
   --p39-tint: rgba(51, 255, 102, 0.08);
+  --p39-hover-bg: rgba(20, 62, 34, 0.62);
+  --p39-active-bg: rgba(51, 255, 102, 0.18);
+  --p39-press-bg: rgba(51, 255, 102, 0.24);
+  --p39-thumb-hover: #D2FFE0;
+  --p39-scan-tint: rgba(51, 255, 102, 0.028);
+  --p39-glare-tint: rgba(158, 247, 184, 0.045);
+  --p39-screen-border: rgba(51, 255, 102, 0.22);
+  --p39-art-filter: grayscale(1) contrast(1.15) sepia(1) hue-rotate(78deg) saturate(2.4) brightness(0.88);
+  --p39-art-overlay: radial-gradient(circle at center, rgba(51, 255, 102, 0.04) 0%, rgba(3, 10, 5, 0.35) 100%);
+
+  /* Keep Tailwind v4 @theme color variables synced */
+  --color-crt-void: var(--crt-void);
+  --color-crt-bg: var(--crt-bg);
+  --color-crt-panel: var(--crt-panel);
+  --color-crt-panel-elev: var(--crt-panel-elev);
+  --color-p39-primary: var(--p39-primary);
+  --color-p39-bright: var(--p39-bright);
+  --color-p39-secondary: var(--p39-secondary);
+  --color-p39-muted: var(--p39-muted);
+  --color-p39-border: var(--p39-border);
 
   /* Weyland-Yutani Amber Accents */
   --amber-primary: #FFB000;
@@ -85,6 +108,86 @@
   --accent-cyan: #4CEEFF;
   --accent-cyan-muted: #2B9EAD;
   --accent-cyan-bg: rgba(8, 38, 46, 0.85);
+}
+
+/* P3 Amber Phosphor Profile (1979 IBM 3278 / Weyland-Yutani Amber CRT) */
+:root[data-phosphor='amber'] {
+  --crt-void: #0B0702;
+  --crt-bg: #090602;
+  --crt-panel: #110B03;
+  --crt-panel-elev: #1B1205;
+  --crt-panel-grad-top: rgba(30, 19, 5, 0.92);
+  --crt-panel-grad-bot: rgba(16, 10, 3, 0.96);
+
+  --p39-primary: #FFB000;
+  --p39-bright: #FFE394;
+  --p39-secondary: #D49222;
+  --p39-muted: #9E6E1E;
+  --p39-border: #6E490A;
+  --p39-border-bright: #9E6A10;
+  --p39-track-unfilled: #705018;
+  --p39-glow: rgba(255, 176, 0, 0.28);
+  --p39-glow-strong: rgba(255, 176, 0, 0.52);
+  --p39-tint: rgba(255, 176, 0, 0.09);
+  --p39-hover-bg: rgba(96, 62, 10, 0.56);
+  --p39-active-bg: rgba(255, 176, 0, 0.19);
+  --p39-press-bg: rgba(255, 176, 0, 0.26);
+  --p39-thumb-hover: #FFF2C4;
+  --p39-scan-tint: rgba(255, 176, 0, 0.03);
+  --p39-glare-tint: rgba(255, 227, 148, 0.045);
+  --p39-screen-border: rgba(255, 176, 0, 0.28);
+  --p39-art-filter: grayscale(1) contrast(1.16) sepia(1) hue-rotate(-8deg) saturate(3.2) brightness(0.92);
+  --p39-art-overlay: radial-gradient(circle at center, rgba(255, 176, 0, 0.05) 0%, rgba(11, 7, 2, 0.36) 100%);
+
+  --color-crt-void: var(--crt-void);
+  --color-crt-bg: var(--crt-bg);
+  --color-crt-panel: var(--crt-panel);
+  --color-crt-panel-elev: var(--crt-panel-elev);
+  --color-p39-primary: var(--p39-primary);
+  --color-p39-bright: var(--p39-bright);
+  --color-p39-secondary: var(--p39-secondary);
+  --color-p39-muted: var(--p39-muted);
+  --color-p39-border: var(--p39-border);
+}
+
+/* P4 Lab White Phosphor Profile (Clinical Nostromo Science/Medbay CRT) */
+:root[data-phosphor='white'] {
+  --crt-void: #070908;
+  --crt-bg: #070908;
+  --crt-panel: #0C100E;
+  --crt-panel-elev: #131917;
+  --crt-panel-grad-top: rgba(20, 27, 24, 0.92);
+  --crt-panel-grad-bot: rgba(11, 15, 13, 0.96);
+
+  --p39-primary: #E2F0E8;
+  --p39-bright: #FFFFFF;
+  --p39-secondary: #A1B8AC;
+  --p39-muted: #7C9488;
+  --p39-border: #3F544A;
+  --p39-border-bright: #607D6F;
+  --p39-track-unfilled: #4E665B;
+  --p39-glow: rgba(226, 240, 232, 0.22);
+  --p39-glow-strong: rgba(255, 255, 255, 0.42);
+  --p39-tint: rgba(226, 240, 232, 0.08);
+  --p39-hover-bg: rgba(74, 98, 86, 0.48);
+  --p39-active-bg: rgba(226, 240, 232, 0.16);
+  --p39-press-bg: rgba(226, 240, 232, 0.24);
+  --p39-thumb-hover: #FFFFFF;
+  --p39-scan-tint: rgba(226, 240, 232, 0.025);
+  --p39-glare-tint: rgba(255, 255, 255, 0.045);
+  --p39-screen-border: rgba(226, 240, 232, 0.24);
+  --p39-art-filter: grayscale(1) contrast(1.18) brightness(0.95);
+  --p39-art-overlay: radial-gradient(circle at center, rgba(226, 240, 232, 0.03) 0%, rgba(7, 9, 8, 0.34) 100%);
+
+  --color-crt-void: var(--crt-void);
+  --color-crt-bg: var(--crt-bg);
+  --color-crt-panel: var(--crt-panel);
+  --color-crt-panel-elev: var(--crt-panel-elev);
+  --color-p39-primary: var(--p39-primary);
+  --color-p39-bright: var(--p39-bright);
+  --color-p39-secondary: var(--p39-secondary);
+  --color-p39-muted: var(--p39-muted);
+  --color-p39-border: var(--p39-border);
 }
 
 /* ============================================================================
@@ -127,7 +230,7 @@
 
   ::selection {
     background-color: var(--p39-primary);
-    color: #030805;
+    color: var(--crt-bg);
   }
 
   button,
@@ -146,7 +249,7 @@
 
 /* ============================================================================
  * Reusable Terminal Component Classes (in @layer components so Tailwind
- * utility overrides from deck-ui layer cleanly above defaults)
+ * utility overrides layer cleanly above defaults)
  * ============================================================================ */
 
 @layer components {
@@ -183,7 +286,7 @@
       linear-gradient(to top, var(--p39-primary) 0, var(--p39-primary) 8px, transparent 8px),
       linear-gradient(to left, var(--p39-primary) 0, var(--p39-primary) 8px, transparent 8px),
       linear-gradient(to top, var(--p39-primary) 0, var(--p39-primary) 8px, transparent 8px),
-      linear-gradient(180deg, rgba(7, 22, 13, 0.92) 0%, rgba(5, 13, 8, 0.96) 100%);
+      linear-gradient(180deg, var(--crt-panel-grad-top) 0%, var(--crt-panel-grad-bot) 100%);
     background-position:
       left top,
       left top,
@@ -208,8 +311,8 @@
     border: 1px solid var(--p39-border);
     border-radius: 3px;
     box-shadow:
-      inset 0 0 0 1px rgba(51, 255, 102, 0.05),
-      inset 0 0 22px rgba(2, 8, 4, 0.72);
+      inset 0 0 0 1px var(--p39-tint),
+      inset 0 0 22px rgba(2, 6, 4, 0.72);
   }
 
   .muthur-panel-elev {
@@ -257,7 +360,7 @@
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--p39-primary);
-    background-color: rgba(7, 22, 13, 0.9);
+    background-color: var(--crt-panel-elev);
     border: 1px solid var(--p39-border);
     border-radius: 2px;
     white-space: nowrap;
@@ -296,7 +399,7 @@
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--p39-primary);
-    background-color: rgba(7, 22, 13, 0.88);
+    background-color: var(--crt-panel-elev);
     border: 1px solid var(--p39-border);
     border-radius: 2px;
     cursor: pointer;
@@ -311,14 +414,14 @@
   }
 
   .muthur-btn:hover:not(:disabled):not([aria-disabled='true']) {
-    background-color: rgba(20, 62, 34, 0.62);
+    background-color: var(--p39-hover-bg);
     border-color: var(--p39-primary);
     color: var(--p39-bright);
-    box-shadow: 0 0 12px rgba(51, 255, 102, 0.22);
+    box-shadow: 0 0 12px var(--p39-glow);
   }
 
   .muthur-btn:active:not(:disabled):not([aria-disabled='true']) {
-    background-color: rgba(51, 255, 102, 0.24);
+    background-color: var(--p39-press-bg);
   }
 
   .muthur-btn:focus-visible {
@@ -328,12 +431,12 @@
 
   .muthur-btn[aria-pressed='true'],
   .muthur-btn-active {
-    background-color: rgba(51, 255, 102, 0.18);
+    background-color: var(--p39-active-bg);
     border-color: var(--p39-primary);
     color: var(--p39-bright);
     box-shadow:
-      inset 0 0 10px rgba(51, 255, 102, 0.14),
-      0 0 10px rgba(51, 255, 102, 0.18);
+      inset 0 0 10px var(--p39-tint),
+      0 0 10px var(--p39-glow);
   }
 
   .muthur-btn:disabled,
@@ -344,20 +447,20 @@
   }
 
   .muthur-btn-primary {
-    background-color: rgba(51, 255, 102, 0.16);
+    background-color: var(--p39-active-bg);
     border-color: var(--p39-primary);
     color: var(--p39-bright);
     box-shadow:
-      inset 0 0 10px rgba(51, 255, 102, 0.14),
-      0 0 10px rgba(51, 255, 102, 0.2);
+      inset 0 0 10px var(--p39-tint),
+      0 0 10px var(--p39-glow);
   }
 
   .muthur-btn-primary:hover:not(:disabled):not([aria-disabled='true']) {
     background-color: var(--p39-primary);
     border-color: var(--p39-bright);
-    color: #030805;
+    color: var(--crt-bg);
     text-shadow: none;
-    box-shadow: 0 0 16px rgba(51, 255, 102, 0.42);
+    box-shadow: 0 0 16px var(--p39-glow-strong);
   }
 
   .muthur-btn-amber {
@@ -408,7 +511,7 @@
   }
 
   .muthur-btn-ghost:hover:not(:disabled):not([aria-disabled='true']) {
-    background-color: rgba(51, 255, 102, 0.08);
+    background-color: var(--p39-tint);
     border-color: var(--p39-border);
     color: var(--p39-primary);
     box-shadow: none;
@@ -424,7 +527,7 @@
     font-size: 0.875rem;
     line-height: 1.4;
     color: var(--p39-primary);
-    background-color: #030A05;
+    background-color: var(--crt-void);
     border: 1px solid var(--p39-border);
     border-radius: 2px;
     caret-color: var(--p39-primary);
@@ -447,7 +550,7 @@
     outline: 2px solid var(--p39-bright);
     outline-offset: 2px;
     border-color: var(--p39-primary);
-    box-shadow: 0 0 10px rgba(51, 255, 102, 0.2);
+    box-shadow: 0 0 10px var(--p39-glow);
   }
 
   .muthur-input:disabled {
@@ -457,13 +560,13 @@
 
   select.muthur-input option,
   select.muthur-input optgroup {
-    background-color: #050D08;
-    color: #33FF66;
+    background-color: var(--crt-panel);
+    color: var(--p39-primary);
   }
 
-  /* Phosphor Green Monochrome Artwork Filter */
+  /* Phosphor Monochrome Artwork Filter (adapts per [data-phosphor]) */
   .muthur-phosphor-art {
-    filter: grayscale(1) contrast(1.15) sepia(1) hue-rotate(78deg) saturate(2.4) brightness(0.88);
+    filter: var(--p39-art-filter);
     transition: filter 220ms ease;
   }
 
@@ -472,16 +575,11 @@
     overflow: auto;
     scrollbar-gutter: stable;
     overscroll-behavior: contain;
-    scrollbar-color: #33FF66 #050D08;
+    scrollbar-color: var(--p39-primary) var(--crt-panel);
     scrollbar-width: thin;
   }
 
-  /* Accessible Native Range Sliders (.muthur-range)
-   * - block-size >= 2.5rem (40px+ hit target)
-   * - >= 3:1 unfilled track contrast (#38784D on #050D08 / #07160D)
-   * - SEPARATE ::-webkit-slider-* and ::-moz-range-* rules (NEVER comma-combined)
-   * - Fill driven by var(--slider-progress, 0%)
-   */
+  /* Accessible Native Range Sliders (.muthur-range) */
   .muthur-range {
     -webkit-appearance: none;
     appearance: none;
@@ -505,10 +603,7 @@
     cursor: not-allowed;
   }
 
-  /* Native Modal Dialogs (.muthur-dialog)
-   * - Layout display scoped strictly to dialog[open]
-   * - Dual scroll-lock via dialog:modal + dialog::backdrop overscroll-behavior
-   */
+  /* Native Modal Dialogs (.muthur-dialog) */
   dialog.muthur-dialog {
     color: var(--p39-primary);
     background-color: var(--crt-panel);
@@ -520,9 +615,9 @@
     max-inline-size: calc(100% - 2rem);
     max-block-size: calc(100dvh - 2rem);
     box-shadow:
-      0 0 0 1px rgba(51, 255, 102, 0.22),
+      0 0 0 1px var(--p39-glow),
       0 24px 64px rgba(0, 0, 0, 0.88),
-      0 0 28px rgba(51, 255, 102, 0.16);
+      0 0 28px var(--p39-glow);
   }
 
   dialog.muthur-dialog[open] {
@@ -561,13 +656,13 @@
   }
 
   .muthur-scroll::-webkit-scrollbar-track {
-    background-color: #050D08;
+    background-color: var(--crt-panel);
   }
 
   .muthur-scroll::-webkit-scrollbar-thumb {
-    background-color: #33FF66;
+    background-color: var(--p39-primary);
     border-radius: 2px;
-    border: 1px solid #050D08;
+    border: 1px solid var(--crt-panel);
   }
 }
 
@@ -597,17 +692,17 @@
   margin-top: -8px;
   border-radius: 2px;
   background-color: var(--p39-bright);
-  border: 2px solid #030805;
+  border: 2px solid var(--crt-bg);
   box-shadow:
     0 0 0 1px var(--p39-primary),
-    0 0 10px rgba(51, 255, 102, 0.55);
+    0 0 10px var(--p39-glow-strong);
 }
 
 .muthur-range:hover:not(:disabled)::-webkit-slider-thumb {
-  background-color: #D2FFE0;
+  background-color: var(--p39-thumb-hover);
   box-shadow:
     0 0 0 1px var(--p39-bright),
-    0 0 14px rgba(51, 255, 102, 0.78);
+    0 0 14px var(--p39-glow-strong);
 }
 
 /* Firefox Track (SEPARATE rule) */
@@ -632,17 +727,17 @@
   block-size: 22px;
   border-radius: 2px;
   background-color: var(--p39-bright);
-  border: 2px solid #030805;
+  border: 2px solid var(--crt-bg);
   box-shadow:
     0 0 0 1px var(--p39-primary),
-    0 0 10px rgba(51, 255, 102, 0.55);
+    0 0 10px var(--p39-glow-strong);
 }
 
 .muthur-range:hover:not(:disabled)::-moz-range-thumb {
-  background-color: #D2FFE0;
+  background-color: var(--p39-thumb-hover);
   box-shadow:
     0 0 0 1px var(--p39-bright),
-    0 0 14px rgba(51, 255, 102, 0.78);
+    0 0 14px var(--p39-glow-strong);
 }
 
 /* Amber Slider Modifier (e.g. Master Group Gain) */
@@ -684,19 +779,23 @@
     0 0 10px rgba(255, 176, 0, 0.55);
 }
 
-/* Touch / Coarse-Pointer Target Elevation (>= 44px) */
+/* Touch / Coarse-Pointer Target Elevation (>= 44px, unlayered so Tailwind h-7/w-7/min-w-0 cannot override) */
 @media (pointer: coarse) {
   .muthur-btn {
-    min-block-size: 2.75rem;
-    min-inline-size: 2.75rem;
+    min-block-size: 44px;
+    min-inline-size: 44px;
+    min-height: 44px;
+    min-width: 44px;
   }
 
   .muthur-input {
-    min-block-size: 2.75rem;
+    min-block-size: 44px;
+    min-height: 44px;
   }
 
   .muthur-range {
-    block-size: 2.75rem;
+    block-size: 44px;
+    height: 44px;
   }
 }
 
@@ -710,6 +809,33 @@ dialog::backdrop {
   backdrop-filter: blur(2px);
   overflow: hidden;
   overscroll-behavior: contain;
+}
+
+/* Safe-Area Insets for Notched Mobile Viewports */
+.muthur-safe-top {
+  padding-top: max(0.375rem, env(safe-area-inset-top));
+  padding-left: max(0.625rem, env(safe-area-inset-left));
+  padding-right: max(0.625rem, env(safe-area-inset-right));
+}
+
+.muthur-safe-bottom {
+  padding-bottom: max(0.375rem, env(safe-area-inset-bottom));
+  padding-left: max(0.625rem, env(safe-area-inset-left));
+  padding-right: max(0.625rem, env(safe-area-inset-right));
+}
+
+@media (min-width: 640px) {
+  .muthur-safe-top {
+    padding-top: max(0.5rem, env(safe-area-inset-top));
+    padding-left: max(1rem, env(safe-area-inset-left));
+    padding-right: max(1rem, env(safe-area-inset-right));
+  }
+
+  .muthur-safe-bottom {
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+    padding-left: max(1rem, env(safe-area-inset-left));
+    padding-right: max(1rem, env(safe-area-inset-right));
+  }
 }
 
 /* ============================================================================
@@ -827,7 +953,7 @@ dialog::backdrop {
     font-family: var(--font-display);
     font-size: 0.625rem;
     letter-spacing: 0.16em;
-    color: #546E5D;
+    color: var(--p39-muted);
     text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85);
     user-select: none;
   }
@@ -850,18 +976,18 @@ dialog::backdrop {
 
   .muthur-shell[data-bezel='on'] .muthur-screen {
     border-radius: 16px;
-    border: 1px solid rgba(51, 255, 102, 0.22);
+    border: 1px solid var(--p39-screen-border);
     box-shadow:
-      inset 0 0 0 1px rgba(51, 255, 102, 0.08),
+      inset 0 0 0 1px var(--p39-tint),
       inset 0 0 42px rgba(0, 0, 0, 0.78),
-      0 0 22px rgba(51, 255, 102, 0.06);
+      0 0 22px var(--p39-tint);
   }
 
   .muthur-shell[data-bezel='on'] .muthur-screen-content {
     overflow-y: auto;
     overflow-x: hidden;
     overscroll-behavior: contain;
-    scrollbar-color: #33FF66 #050D08;
+    scrollbar-color: var(--p39-primary) var(--crt-panel);
     scrollbar-width: thin;
   }
 
@@ -919,16 +1045,16 @@ dialog::backdrop {
     font-family: var(--font-display);
     font-size: 0.6875rem;
     letter-spacing: 0.14em;
-    color: #6B9479;
+    color: var(--p39-secondary);
     white-space: nowrap;
   }
 
   .muthur-nameplate-model {
-    color: #8FC4A0;
+    color: var(--p39-bright);
   }
 
   .muthur-nameplate-sep {
-    color: #355440;
+    color: var(--p39-border);
   }
 
   .muthur-bezel-indicators {
@@ -957,13 +1083,13 @@ dialog::backdrop {
     background-color: var(--p39-primary);
     box-shadow:
       0 0 6px var(--p39-primary),
-      0 0 12px rgba(51, 255, 102, 0.5),
-      inset 0 0 2px #D8FFE3;
+      0 0 12px var(--p39-glow-strong),
+      inset 0 0 2px var(--p39-bright);
   }
 
   .muthur-led-alert[data-alert='normal'] {
-    background-color: #29C45E;
-    box-shadow: 0 0 6px rgba(51, 255, 102, 0.55);
+    background-color: var(--p39-primary);
+    box-shadow: 0 0 6px var(--p39-glow-strong);
   }
 
   .muthur-led-alert[data-alert='amber'] {
@@ -984,7 +1110,7 @@ dialog::backdrop {
     font-family: var(--font-display);
     font-size: 0.625rem;
     letter-spacing: 0.14em;
-    color: #5C7B66;
+    color: var(--p39-muted);
   }
 }
 
@@ -1015,8 +1141,8 @@ dialog::backdrop {
     ),
     repeating-linear-gradient(
       to right,
-      rgba(51, 255, 102, 0.028) 0px,
-      rgba(51, 255, 102, 0.028) 1px,
+      var(--p39-scan-tint) 0px,
+      var(--p39-scan-tint) 1px,
       transparent 1px,
       transparent 3px
     );
@@ -1040,16 +1166,16 @@ dialog::backdrop {
   z-index: 32;
   background: linear-gradient(
     158deg,
-    rgba(158, 247, 184, 0.045) 0%,
-    rgba(158, 247, 184, 0.012) 16%,
+    var(--p39-glare-tint) 0%,
+    rgba(255, 255, 255, 0.012) 16%,
     transparent 36%
   );
 }
 
-/* Gentle P39 phosphor luminescence when CRT optics are active (text stays sharp) */
+/* Gentle phosphor luminescence when CRT optics are active (text stays sharp) */
 .muthur-shell[data-crt='on'],
 .muthur-crt-overlay-active {
-  text-shadow: 0 0 6px rgba(51, 255, 102, 0.26);
+  text-shadow: 0 0 6px var(--p39-glow);
 }
 
 .muthur-shell[data-crt='off'] {
@@ -1131,12 +1257,20 @@ dialog::backdrop {
     animation-play-state: paused;
   }
 
+  .muthur-reel-rotor[data-spin='idle'] {
+    animation: none;
+  }
+
   .muthur-tape-ribbon[data-moving='true'] {
     animation: muthur-tape-feed 0.9s linear infinite;
   }
 
   .muthur-tape-ribbon[data-moving='seek'] {
     animation: muthur-tape-feed 0.28s linear infinite;
+  }
+
+  .muthur-tape-ribbon[data-moving='false'] {
+    animation: none;
   }
 
   .muthur-led-alert[data-alert='amber'],

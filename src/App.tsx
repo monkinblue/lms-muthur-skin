@@ -13,6 +13,7 @@ import {
 } from '@/components/crt';
 import {
   ConnectionBanner,
+  InquiryPaletteDialog,
   SettingsDialog,
   ToastAnnouncer,
   TopTelemetryBar,
@@ -61,21 +62,30 @@ export default function App() {
     activePlayer,
     activeGroup,
     status,
-    elapsedTime,
+    getElapsedTime,
     preferences,
     updatePreferences,
     screensaverActive,
     engageScreensaver,
     dismissScreensaver,
+    setBootActive: syncBootActive,
     playbackControl,
     seek,
     setMute,
     setGroupMute,
+    triggerFoley,
   } = useLms();
 
   const [activeTab, setActiveTab] = useState<DeckTabId>('command');
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [inquiryOpen, setInquiryOpen] = useState<boolean>(false);
   const [bootActive, setBootActive] = useState<boolean>(() => preferences.bootSequence);
+  const [isScrubbing, setIsScrubbing] = useState<boolean>(false);
+
+  // Sync bootActive into LmsContext so screensaver auto-engage never overlaps POST screen
+  useEffect(() => {
+    syncBootActive(bootActive);
+  }, [bootActive, syncBootActive]);
 
   const handleCompleteBoot = useCallback(() => {
     setBootActive(false);
@@ -91,7 +101,12 @@ export default function App() {
   }, []);
 
   const alertState = useMemo<'normal' | 'amber' | 'red'>(() => {
-    if (!isDemoMode && (connectionStatus === 'error' || connectionStatus === 'disconnected')) {
+    if (
+      !isDemoMode &&
+      (connectionStatus === 'error' ||
+        connectionStatus === 'auth_error' ||
+        connectionStatus === 'disconnected')
+    ) {
       return 'red';
     }
     if (
@@ -113,7 +128,7 @@ export default function App() {
   const statusLedActive =
     isDemoMode || connectionStatus === 'connected' || Boolean(activePlayer?.power);
 
-  // Global keyboard shortcuts (strictly guarded against form inputs, open <dialog>, boot & screensaver)
+  // Global keyboard shortcuts (NEVER rebinds at 4 Hz: reads getElapsedTime() lazily)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (bootActive || screensaverActive) return;
@@ -123,33 +138,46 @@ export default function App() {
 
       const targetEl = e.target instanceof HTMLElement ? e.target : null;
 
-      // Space: Play / Pause (do not hijack Space when user is activating a focused button or link)
+      // `/` or `:`: Open Nostromo INQUIRY> Command Palette
+      if (e.key === '/' || e.key === ':') {
+        if (e.repeat) return;
+        e.preventDefault();
+        triggerFoley('keypress');
+        setInquiryOpen(true);
+        return;
+      }
+
+      // Space: Play / Pause (never hijack focused buttons, links, summary, or ARIA buttons/tabs)
       if (e.code === 'Space' || e.key === ' ') {
-        if (targetEl && (targetEl.tagName === 'BUTTON' || targetEl.tagName === 'A')) {
+        if (targetEl?.closest('button, a, summary, [role="button"], [role="tab"]')) {
           return;
         }
+        if (e.repeat) return;
         e.preventDefault();
         if (activePlayer) {
+          triggerFoley('relay');
           void playbackControl('toggle');
         }
         return;
       }
 
-      // ArrowLeft / ArrowRight: Seek ±10s
+      // ArrowLeft / ArrowRight: Seek ±10s (guard against focused role="tab" controls)
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        if (targetEl?.closest('[role="tab"]')) return;
         const duration = status?.duration ?? status?.currentTrack?.duration ?? 0;
         if (!activePlayer || duration <= 0) return;
         e.preventDefault();
         const delta = e.key === 'ArrowLeft' ? -10 : 10;
-        const targetSec = Math.max(0, Math.min(duration, Math.round(elapsedTime + delta)));
+        const targetSec = Math.max(0, Math.min(duration, Math.round(getElapsedTime() + delta)));
         void seek(targetSec);
         return;
       }
 
       // M: Mute toggle (group-aware when synced)
       if (e.key === 'm' || e.key === 'M') {
-        if (!activePlayer) return;
+        if (e.repeat || !activePlayer) return;
         e.preventDefault();
+        triggerFoley('relay');
         if (activeGroup && activeGroup.isGroup && activeGroup.members.length > 1) {
           void setGroupMute(
             activeGroup.members.map((m) => m.id),
@@ -163,7 +191,9 @@ export default function App() {
 
       // S: Engage Telemetry Screensaver
       if (e.key === 's' || e.key === 'S') {
+        if (e.repeat) return;
         e.preventDefault();
+        triggerFoley('confirm');
         engageScreensaver();
         return;
       }
@@ -171,7 +201,9 @@ export default function App() {
       // 1-5: Switch Command Deck tabs
       const tabByKey = DECK_TABS.find((t) => t.keyNum === e.key);
       if (tabByKey) {
+        if (e.repeat) return;
         e.preventDefault();
+        triggerFoley('tab');
         setActiveTab(tabByKey.id);
       }
     };
@@ -182,8 +214,8 @@ export default function App() {
     activeGroup,
     activePlayer,
     bootActive,
-    elapsedTime,
     engageScreensaver,
+    getElapsedTime,
     playbackControl,
     screensaverActive,
     seek,
@@ -191,6 +223,7 @@ export default function App() {
     setMute,
     status?.currentTrack?.duration,
     status?.duration,
+    triggerFoley,
   ]);
 
   const queueCount = status?.playlistTracks ?? 0;
@@ -201,6 +234,7 @@ export default function App() {
       <CrtMonitorShell
         bezelEnabled={preferences.bezelFrame}
         crtEffectsEnabled={preferences.crtEffects}
+        phosphorProfile={preferences.phosphorProfile}
         alertState={alertState}
         statusLedActive={statusLedActive}
       >
@@ -214,16 +248,17 @@ export default function App() {
           {/* Top Telemetry Header Landmark */}
           <TopTelemetryBar
             onOpenSettings={() => setSettingsOpen(true)}
+            onOpenInquiry={() => setInquiryOpen(true)}
             onNavigateTab={setActiveTab}
           />
 
-          {/* Diagnostic Connection / Simulation Mode Banner */}
+          {/* Diagnostic Connection / Auth / Simulation Mode Banner */}
           <ConnectionBanner />
 
           {/* Command Deck Tab Navigation Landmark */}
           <nav
             aria-label="Command Deck"
-            className="grid shrink-0 grid-cols-5 gap-1 border-b border-[#1C5C31] bg-[#030805] px-1.5 py-1 sm:flex sm:items-center sm:gap-1.5 sm:overflow-x-auto sm:px-4 sm:py-1.5"
+            className="grid shrink-0 grid-cols-5 gap-1 border-b border-p39-border bg-crt-bg px-1.5 py-1 sm:flex sm:items-center sm:gap-1.5 sm:overflow-x-auto sm:px-4 sm:py-1.5"
           >
             {DECK_TABS.map(({ id, keyNum, label, shortLabel, Icon }) => {
               const isActive = activeTab === id;
@@ -231,7 +266,10 @@ export default function App() {
                 <button
                   key={id}
                   type="button"
-                  onClick={() => setActiveTab(id)}
+                  onClick={() => {
+                    triggerFoley('tab');
+                    setActiveTab(id);
+                  }}
                   aria-current={isActive ? 'page' : undefined}
                   className={`muthur-btn inline-flex min-w-0 shrink-0 items-center justify-center gap-1 px-1 py-1.5 text-[10px] font-semibold tracking-normal uppercase sm:gap-1.5 sm:px-3 sm:text-[11px] sm:tracking-wider ${
                     isActive ? 'muthur-btn-primary' : 'muthur-btn-ghost'
@@ -259,7 +297,9 @@ export default function App() {
           {/* Scrollable Primary Workspace Landmark */}
           <main className="muthur-scroll min-h-0 flex-1 p-3 sm:p-4">
             <div className="mx-auto w-full max-w-[92rem]">
-              {activeTab === 'command' && <CommandView onNavigateTab={setActiveTab} />}
+              {activeTab === 'command' && (
+                <CommandView onNavigateTab={setActiveTab} isScrubbing={isScrubbing} />
+              )}
               {activeTab === 'vault' && <VaultView />}
               {activeTab === 'sync' && <SyncMatrixView />}
               {activeTab === 'queue' && <QueueView />}
@@ -268,7 +308,10 @@ export default function App() {
           </main>
 
           {/* Persistent Bottom Transport Bar Landmark (<footer>) */}
-          <TransportBar onNavigateTab={setActiveTab} />
+          <TransportBar
+            onNavigateTab={setActiveTab}
+            onScrubbingChange={setIsScrubbing}
+          />
         </div>
       </CrtMonitorShell>
 
@@ -280,6 +323,12 @@ export default function App() {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         onReplayBoot={handleReplayBoot}
+      />
+
+      {/* Native <dialog> Nostromo INQUIRY> Command Palette */}
+      <InquiryPaletteDialog
+        open={inquiryOpen}
+        onClose={() => setInquiryOpen(false)}
       />
 
       {/* Optional Skippable Boot Sequence Overlay */}

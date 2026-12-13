@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Cpu, Radio, RefreshCw, ShieldAlert, WifiOff } from 'lucide-react';
+import { AlertTriangle, Cpu, LogIn, Radio, RefreshCw, ShieldAlert, WifiOff } from 'lucide-react';
 import { useLms } from '@/state';
 
 function isAuthErrorMessage(error: string | null): boolean {
@@ -59,16 +59,21 @@ export const ConnectionBanner: React.FC = () => {
     return null;
   }
 
-  const isAuthErr = isAuthErrorMessage(connectionError);
-  const isErrorState = connectionStatus === 'error' || connectionStatus === 'disconnected';
+  const isAuthErr = connectionStatus === 'auth_error' || isAuthErrorMessage(connectionError);
+  const isErrorState =
+    connectionStatus === 'auth_error' ||
+    connectionStatus === 'error' ||
+    connectionStatus === 'disconnected';
   const secondsUntilRetry =
-    nextRetryAt && nextRetryAt > nowMs ? Math.ceil((nextRetryAt - nowMs) / 1000) : null;
+    !isAuthErr && nextRetryAt && nextRetryAt > nowMs
+      ? Math.ceil((nextRetryAt - nowMs) / 1000)
+      : null;
 
   if (connectionStatus === 'connecting' && reconnectAttempt === 0) {
     return (
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1C5C31] bg-[#07160D] px-3 py-1.5 text-xs text-[#9EF7B8] sm:px-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-p39-border bg-crt-panel-elev px-3 py-1.5 text-xs text-p39-bright sm:px-4">
         <div className="flex min-w-0 items-center gap-2">
-          <Radio className="h-3.5 w-3.5 shrink-0 text-[#33FF66]" aria-hidden={true} />
+          <Radio className="h-3.5 w-3.5 shrink-0 text-p39-primary" aria-hidden={true} />
           <span className="tracking-wider uppercase">
             ESTABLISHING SAME-ORIGIN UPLINK TO /JSONRPC.JS...
           </span>
@@ -92,7 +97,7 @@ export const ConnectionBanner: React.FC = () => {
           ? 'border-[#FF3318]/80 bg-[#400C08]/95 text-[#FFD2C9]'
           : 'border-[#FFB000]/70 bg-[#361C04]/95 text-[#FFE48F]'
       }`}
-      data-testid="connection-error-banner"
+      data-testid={isAuthErr ? 'auth-error-banner' : 'connection-error-banner'}
     >
       <div className="flex min-w-0 flex-1 items-start gap-2.5">
         {isAuthErr ? (
@@ -106,7 +111,7 @@ export const ConnectionBanner: React.FC = () => {
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-semibold tracking-wider uppercase">
             <span className={isErrorState ? 'text-[#FF6247]' : 'text-[#FFB000]'}>
               {isAuthErr
-                ? 'UPLINK AUTHENTICATION REQUIRED'
+                ? 'HTTP Authentication Required'
                 : connectionStatus === 'connecting'
                   ? `RECONNECTING TO LMS (ATTEMPT #${reconnectAttempt})`
                   : 'LMS TELEMETRY UPLINK OFFLINE'}
@@ -119,7 +124,7 @@ export const ConnectionBanner: React.FC = () => {
           </div>
           <div className="mt-0.5 break-words text-[11px] opacity-90">
             {isAuthErr
-              ? `Server rejected credentials (${connectionError ?? 'HTTP 401'}). Sign in to Lyrion Music Server in this browser or engage offline simulation.`
+              ? `Lyrion Music Server returned ${connectionError ?? 'HTTP 401/403'}. Auto-retry paused — sign in at the server root to authorize this browser session, or engage simulation mode.`
               : connectionError
                 ? `Diagnostic: ${connectionError} — Verify Lyrion Music Server is reachable on /jsonrpc.js.`
                 : 'Waiting for same-origin Lyrion Music Server JSON-RPC response.'}
@@ -128,10 +133,21 @@ export const ConnectionBanner: React.FC = () => {
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
+        {isAuthErr && (
+          <a
+            href="/"
+            className="muthur-btn muthur-btn-primary inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold tracking-wider uppercase"
+          >
+            <LogIn className="h-3.5 w-3.5" aria-hidden={true} />
+            [SIGN IN / RELOAD]
+          </a>
+        )}
         <button
           type="button"
           onClick={() => void retryConnection()}
-          className="muthur-btn muthur-btn-primary inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold tracking-wider uppercase"
+          className={`muthur-btn inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold tracking-wider uppercase ${
+            isAuthErr ? 'muthur-btn-ghost border border-p39-border' : 'muthur-btn-primary'
+          }`}
         >
           <RefreshCw className="h-3.5 w-3.5" aria-hidden={true} />
           [RETRY LINK]

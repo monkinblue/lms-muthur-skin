@@ -18,8 +18,8 @@ const SIZE_CLASSES: Record<'sm' | 'md' | 'lg', string> = {
 /**
  * 1979 dual-spool mainframe magnetic tape transport telemetry graphic.
  * Purely decorative (`aria-hidden="true"`). Smoothly spins during active
- * playback, shifts into high-speed shuttle during seeks, holds stationary
- * on pause/stop, and respects `prefers-reduced-motion`.
+ * playback, shifts into high-speed amber shuttle during seeks, holds stationary
+ * on pause/stop or when `crtEffectsEnabled={false}`, and respects `prefers-reduced-motion`.
  */
 export const DataReelSpinner: React.FC<DataReelSpinnerProps> = ({
   mode,
@@ -29,29 +29,43 @@ export const DataReelSpinner: React.FC<DataReelSpinnerProps> = ({
   className = '',
 }) => {
   const isPlaying = mode === 'play';
-  const leftSpin = isSeeking
-    ? 'seek'
-    : isPlaying
-      ? 'play-left'
-      : mode === 'pause'
-        ? 'paused'
-        : 'idle';
-  const rightSpin = isSeeking
-    ? 'seek'
-    : isPlaying
-      ? 'play-right'
-      : mode === 'pause'
-        ? 'paused'
-        : 'idle';
-  const tapeMotion = isSeeking ? 'seek' : isPlaying ? 'true' : 'false';
+
+  // When crtEffectsEnabled is false, genuinely halt reel & tape rotation
+  const leftSpin = !crtEffectsEnabled
+    ? 'idle'
+    : isSeeking
+      ? 'seek'
+      : isPlaying
+        ? 'play-left'
+        : mode === 'pause'
+          ? 'paused'
+          : 'idle';
+
+  const rightSpin = !crtEffectsEnabled
+    ? 'idle'
+    : isSeeking
+      ? 'seek'
+      : isPlaying
+        ? 'play-right'
+        : mode === 'pause'
+          ? 'paused'
+          : 'idle';
+
+  const tapeMotion = !crtEffectsEnabled
+    ? 'false'
+    : isSeeking
+      ? 'seek'
+      : isPlaying
+        ? 'true'
+        : 'false';
 
   const headColor = isSeeking
-    ? '#FFB000'
+    ? 'var(--amber-primary)'
     : isPlaying
-      ? '#33FF66'
+      ? 'var(--p39-primary)'
       : mode === 'pause'
-        ? '#52B872'
-        : '#1C5C31';
+        ? 'var(--p39-secondary)'
+        : 'var(--p39-border)';
 
   const statusTag = isSeeking
     ? 'SHUTTLE'
@@ -62,7 +76,7 @@ export const DataReelSpinner: React.FC<DataReelSpinnerProps> = ({
         : 'IDLE';
 
   const glowFilter = crtEffectsEnabled
-    ? 'drop-shadow(0 0 6px rgba(51, 255, 102, 0.28))'
+    ? 'drop-shadow(0 0 6px var(--p39-glow))'
     : undefined;
 
   const renderReelRotor = (spinState: string, packRadius: number) => (
@@ -72,8 +86,8 @@ export const DataReelSpinner: React.FC<DataReelSpinnerProps> = ({
         cx="0"
         cy="0"
         r="31"
-        fill="#050D08"
-        stroke="#33FF66"
+        fill="var(--crt-panel)"
+        stroke={isSeeking ? 'var(--amber-primary)' : 'var(--p39-primary)'}
         strokeWidth="1.5"
       />
       {/* Concentric magnetic tape pack */}
@@ -82,7 +96,7 @@ export const DataReelSpinner: React.FC<DataReelSpinnerProps> = ({
         cy="0"
         r={packRadius}
         fill="none"
-        stroke="#1C5C31"
+        stroke="var(--p39-border)"
         strokeWidth="3.5"
         strokeDasharray="6 2"
       />
@@ -91,7 +105,7 @@ export const DataReelSpinner: React.FC<DataReelSpinnerProps> = ({
         cy="0"
         r={packRadius - 5}
         fill="none"
-        stroke="#2E7546"
+        stroke="var(--p39-border-bright)"
         strokeWidth="1"
       />
       {/* Three classic 1979 tape-reel cutout spokes at 0, 120, 240 deg */}
@@ -99,8 +113,8 @@ export const DataReelSpinner: React.FC<DataReelSpinnerProps> = ({
         <g key={angle} transform={`rotate(${angle})`}>
           <path
             d="M -4 -10 L -8 -25 A 26 26 0 0 1 8 -25 L 4 -10 Z"
-            fill="#07160D"
-            stroke="#52B872"
+            fill="var(--crt-panel-elev)"
+            stroke="var(--p39-secondary)"
             strokeWidth="1.1"
           />
           <line
@@ -108,7 +122,7 @@ export const DataReelSpinner: React.FC<DataReelSpinnerProps> = ({
             y1="-9"
             x2="0"
             y2="-27"
-            stroke="#33FF66"
+            stroke="var(--p39-primary)"
             strokeWidth="1"
             opacity="0.55"
           />
@@ -119,14 +133,14 @@ export const DataReelSpinner: React.FC<DataReelSpinnerProps> = ({
         cx="0"
         cy="0"
         r="9.5"
-        fill="#0A1B10"
-        stroke="#33FF66"
+        fill="var(--crt-panel-elev)"
+        stroke="var(--p39-primary)"
         strokeWidth="1.4"
       />
-      <circle cx="0" cy="0" r="3.2" fill="#9EF7B8" />
-      <circle cx="0" cy="-6.2" r="1.2" fill="#33FF66" />
-      <circle cx="5.4" cy="3.1" r="1.2" fill="#33FF66" />
-      <circle cx="-5.4" cy="3.1" r="1.2" fill="#33FF66" />
+      <circle cx="0" cy="0" r="3.2" fill="var(--p39-bright)" />
+      <circle cx="0" cy="-6.2" r="1.2" fill="var(--p39-primary)" />
+      <circle cx="5.4" cy="3.1" r="1.2" fill="var(--p39-primary)" />
+      <circle cx="-5.4" cy="3.1" r="1.2" fill="var(--p39-primary)" />
     </g>
   );
 
@@ -147,8 +161,8 @@ export const DataReelSpinner: React.FC<DataReelSpinnerProps> = ({
           width="216"
           height="90"
           rx="4"
-          fill="#030A05"
-          stroke="#1C5C31"
+          fill="var(--crt-void)"
+          stroke={isSeeking ? 'var(--amber-primary)' : 'var(--p39-border)'}
           strokeWidth="1.2"
         />
 
@@ -156,7 +170,7 @@ export const DataReelSpinner: React.FC<DataReelSpinnerProps> = ({
         <path
           d="M 2 13 V 3 H 12 M 208 3 H 218 V 13 M 2 83 V 93 H 12 M 208 93 H 218 V 83"
           fill="none"
-          stroke="#33FF66"
+          stroke={isSeeking ? 'var(--amber-primary)' : 'var(--p39-primary)'}
           strokeWidth="1.4"
           opacity="0.7"
         />
@@ -167,7 +181,7 @@ export const DataReelSpinner: React.FC<DataReelSpinnerProps> = ({
           y1="14"
           x2="142"
           y2="14"
-          stroke="#1C5C31"
+          stroke="var(--p39-border)"
           strokeWidth="1"
           strokeDasharray="3 3"
         />
@@ -175,7 +189,7 @@ export const DataReelSpinner: React.FC<DataReelSpinnerProps> = ({
           x="110"
           y="22"
           textAnchor="middle"
-          fill="#4E8A62"
+          fill={isSeeking ? 'var(--amber-primary)' : 'var(--p39-muted)'}
           fontSize="6.5"
           fontFamily="var(--font-display)"
           letterSpacing="1.4"
@@ -187,7 +201,7 @@ export const DataReelSpinner: React.FC<DataReelSpinnerProps> = ({
         <path
           d="M 48 75 L 82 78 L 96 66 H 124 L 138 78 L 172 75"
           fill="none"
-          stroke="#1C5C31"
+          stroke="var(--p39-border)"
           strokeWidth="2.8"
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -195,7 +209,7 @@ export const DataReelSpinner: React.FC<DataReelSpinnerProps> = ({
         <path
           d="M 48 75 L 82 78 L 96 66 H 124 L 138 78 L 172 75"
           fill="none"
-          stroke={isSeeking ? '#FFB000' : '#33FF66'}
+          stroke={isSeeking ? 'var(--amber-primary)' : 'var(--p39-primary)'}
           strokeWidth="1.2"
           strokeDasharray="4 4"
           strokeLinecap="round"
@@ -217,20 +231,20 @@ export const DataReelSpinner: React.FC<DataReelSpinnerProps> = ({
             cx="82"
             cy="78"
             r="4.5"
-            fill="#07160D"
-            stroke="#52B872"
+            fill="var(--crt-panel-elev)"
+            stroke="var(--p39-secondary)"
             strokeWidth="1.2"
           />
-          <circle cx="82" cy="78" r="1.4" fill="#33FF66" />
+          <circle cx="82" cy="78" r="1.4" fill="var(--p39-primary)" />
           <circle
             cx="138"
             cy="78"
             r="4.5"
-            fill="#07160D"
-            stroke="#52B872"
+            fill="var(--crt-panel-elev)"
+            stroke="var(--p39-secondary)"
             strokeWidth="1.2"
           />
-          <circle cx="138" cy="78" r="1.4" fill="#33FF66" />
+          <circle cx="138" cy="78" r="1.4" fill="var(--p39-primary)" />
         </g>
 
         {/* Center Read/Write magnetic head block */}
@@ -241,8 +255,8 @@ export const DataReelSpinner: React.FC<DataReelSpinnerProps> = ({
             width="28"
             height="17"
             rx="2"
-            fill="#07160D"
-            stroke="#2E8B4D"
+            fill="var(--crt-panel-elev)"
+            stroke="var(--p39-border-bright)"
             strokeWidth="1.1"
           />
           <line
@@ -258,13 +272,13 @@ export const DataReelSpinner: React.FC<DataReelSpinnerProps> = ({
             cx="117.5"
             cy="57.5"
             r="2.1"
-            fill={isPlaying || isSeeking ? headColor : '#123820'}
+            fill={isPlaying || isSeeking ? headColor : 'var(--p39-border)'}
           />
           <text
             x="110"
             y="84"
             textAnchor="middle"
-            fill="#52B872"
+            fill="var(--p39-secondary)"
             fontSize="6"
             fontFamily="var(--font-display)"
             letterSpacing="1.1"

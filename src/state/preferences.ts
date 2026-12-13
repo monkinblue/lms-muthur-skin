@@ -1,4 +1,4 @@
-import type { MuthurPreferences, RoomPreset } from '../lms/types';
+import type { MuthurPreferences, PhosphorProfile, RoomPreset } from '../lms/types';
 
 export const PREFERENCES_STORAGE_KEY = 'muthur6000.preferences.v1';
 
@@ -6,6 +6,8 @@ export const DEFAULT_PREFERENCES: MuthurPreferences = {
   crtEffects: true,
   bezelFrame: true,
   phosphorArt: true,
+  phosphorProfile: 'green',
+  terminalFoley: false,
   bootSequence: true,
   screensaverEnabled: true,
   screensaverTimeoutSec: 60,
@@ -87,6 +89,12 @@ export function normalizePreferences(raw: unknown): MuthurPreferences {
     ? obj.roomPresets.map(sanitizeRoomPreset).filter((p): p is RoomPreset => p !== null)
     : [];
 
+  const rawProfile = obj.phosphorProfile;
+  const phosphorProfile: PhosphorProfile =
+    rawProfile === 'amber' || rawProfile === 'white' || rawProfile === 'green'
+      ? rawProfile
+      : DEFAULT_PREFERENCES.phosphorProfile;
+
   return {
     crtEffects:
       typeof obj.crtEffects === 'boolean' ? obj.crtEffects : DEFAULT_PREFERENCES.crtEffects,
@@ -94,6 +102,11 @@ export function normalizePreferences(raw: unknown): MuthurPreferences {
       typeof obj.bezelFrame === 'boolean' ? obj.bezelFrame : DEFAULT_PREFERENCES.bezelFrame,
     phosphorArt:
       typeof obj.phosphorArt === 'boolean' ? obj.phosphorArt : DEFAULT_PREFERENCES.phosphorArt,
+    phosphorProfile,
+    terminalFoley:
+      typeof obj.terminalFoley === 'boolean'
+        ? obj.terminalFoley
+        : DEFAULT_PREFERENCES.terminalFoley,
     bootSequence:
       typeof obj.bootSequence === 'boolean' ? obj.bootSequence : DEFAULT_PREFERENCES.bootSequence,
     screensaverEnabled:

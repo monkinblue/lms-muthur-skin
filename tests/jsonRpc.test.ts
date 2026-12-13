@@ -75,7 +75,10 @@ describe('LMS JSON-RPC Transport, Artwork URLs & CLI Parser', () => {
 
   it('builds relative-only LMS artwork URLs with zero hardcoded hosts', () => {
     expect(buildRelativeArtworkUrl({ coverId: 'abc123' })).toBe(
-      '/music/abc123/cover_500x500_o',
+      '/music/abc123/cover_300x300_o',
+    );
+    expect(buildRelativeArtworkUrl({ coverId: 'abc123', size: 600 })).toBe(
+      '/music/abc123/cover_600x600_o',
     );
     expect(buildRelativeArtworkUrl({ artworkTrackId: '42', size: 300 })).toBe(
       '/music/42/cover_300x300_o',
@@ -175,9 +178,20 @@ describe('LMS JSON-RPC Transport, Artwork URLs & CLI Parser', () => {
       isServerCommand: false,
       explicitPlayer: true,
     });
+
+    // Rejects bare 1-token prefixes without a command
+    expect(() => parseCliCommand('@server', opts)).toThrow(/Missing command/i);
+    expect(() => parseCliCommand('@active', opts)).toThrow(/Missing command/i);
+    expect(() => parseCliCommand('-', opts)).toThrow(/Missing command/i);
+
+    // 0-player guard: player-scoped command warns instead of silently converting to server command
+    const noPlayerCmd = parseCliCommand('mixer volume 50', { activePlayerId: null });
+    expect(noPlayerCmd.isServerCommand).toBe(false);
+    expect(noPlayerCmd.playerId).toBe('');
+    expect(noPlayerCmd.warning).toMatch(/No active player/i);
   });
 
-  it('executes raw CLI commands over /jsonrpc.js and measures duration', async () => {
+  it('executes raw CLI commands over /jsonrpc.js, guards 0-player playback CLI, and measures duration', async () => {
     const calls: unknown[] = [];
     const mockFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const parsed = JSON.parse(String(init?.body));
@@ -196,5 +210,11 @@ describe('LMS JSON-RPC Transport, Artwork URLs & CLI Parser', () => {
     expect(calls).toEqual([['aa:bb:cc:dd:ee:ff', ['mixer', 'volume', '65']]]);
     expect(exec.result).toEqual({ _volume: 65 });
     expect(exec.durationMs).toBeGreaterThanOrEqual(0);
+
+    // Guard: executing a player-scoped command with 0 active players throws instead of dispatching ''
+    await expect(
+      client.executeRawCliCommand('mixer volume 65', { activePlayerId: null }),
+    ).rejects.toThrow(/No active player/i);
+    expect(calls).toHaveLength(1);
   });
 });

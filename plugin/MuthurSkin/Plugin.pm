@@ -41,14 +41,12 @@ my $log = Slim::Utils::Log->addLogCategory({
 
 my $serverprefs = preferences('server');
 
-# Matches /muthur without trailing slash so query strings (e.g. ?demo=1) redirect cleanly.
-my $MUTHUR_BARE_RE       = qr{^/muthur$}i;
-# Fallback static asset handler in case bundled assets live under HTML/muthur/assets/.
-my $MUTHUR_ASSETS_RE     = qr{^/muthur/assets/(.+)$}i;
+# Matches /muthur without trailing slash so query strings (e.g. ?demo=1 or ?player=...) redirect cleanly.
+my $MUTHUR_BARE_RE      = qr{^/muthur$}i;
+# Static asset handler covering both /muthur/assets/* and /muthur/html/assets/*.
+my $MUTHUR_ASSETS_RE    = qr{^/muthur/(?:html/)?assets/(.+)$}i;
 # Fallback for top-level non-HTML skin files (e.g. /muthur/favicon.svg or /muthur/manifest.webmanifest).
-my $MUTHUR_TOP_ASSET_RE  = qr{^/muthur/([^/]+\.(?:svg|png|ico|webmanifest|json))$}i;
-# Root fallback for font/media assets if MU-TH-UR 6000 is selected as the default LMS skin.
-my $ROOT_STATIC_ASSET_RE = qr{^/assets/(.+\.(?:woff2?|ttf|otf|eot|svg|png|jpe?g|gif|webp|ico|json|webmanifest|map))$}i;
+my $MUTHUR_TOP_ASSET_RE = qr{^/muthur/([^/]+\.(?:svg|png|ico|webmanifest|json))$}i;
 
 my %MIME_TYPES = (
 	'html'        => 'text/html; charset=utf-8',
@@ -107,12 +105,11 @@ sub webPages {
 	# Redirect /muthur -> /muthur/ while preserving query parameters (e.g. /muthur?demo=1).
 	Slim::Web::Pages->addRawFunction($MUTHUR_BARE_RE, \&_handleBareRedirect);
 
-	# Serve HTML/muthur/assets/* and top-level non-HTML icons/manifests directly with
-	# explicit MIME types and binary-safe I/O so fonts (.woff2/.woff) and icons never 404
-	# regardless of whether Vite outputs to html/assets/ or assets/.
+	# Serve /muthur/assets/*, /muthur/html/assets/*, and top-level non-HTML icons/manifests
+	# directly with explicit MIME types, RFC 7232 ETag matching, and binary-safe I/O.
+	# Never register a global ^/assets/ handler so sibling LMS skins remain unaffected.
 	Slim::Web::Pages->addRawFunction($MUTHUR_ASSETS_RE, \&_handleMuthurAsset);
 	Slim::Web::Pages->addRawFunction($MUTHUR_TOP_ASSET_RE, \&_handleMuthurTopAsset);
-	Slim::Web::Pages->addRawFunction($ROOT_STATIC_ASSET_RE, \&_handleRootAsset);
 }
 
 sub _handleBareRedirect {
@@ -138,7 +135,11 @@ sub _handleMuthurAsset {
 
 	my $path = $response->request->uri->path || '';
 	if ($path =~ $MUTHUR_ASSETS_RE) {
-		_serveStaticFile($httpClient, $response, catdir($MUTHUR_HTML_DIR, 'assets'), $1, 'public, max-age=31536000, immutable');
+		my @searchDirs = (
+			catdir($MUTHUR_HTML_DIR, 'html', 'assets'),
+			catdir($MUTHUR_HTML_DIR, 'assets'),
+		);
+		_serveStaticFile($httpClient, $response, \@searchDirs, $1, 'public, max-age=31536000, immutable');
 		return;
 	}
 
@@ -151,20 +152,7 @@ sub _handleMuthurTopAsset {
 
 	my $path = $response->request->uri->path || '';
 	if ($path =~ $MUTHUR_TOP_ASSET_RE) {
-		_serveStaticFile($httpClient, $response, $MUTHUR_HTML_DIR, $1, 'public, max-age=3600');
-		return;
-	}
-
-	_sendTextError($httpClient, $response, RC_NOT_FOUND, 'Not Found');
-}
-
-sub _handleRootAsset {
-	my ($httpClient, $response) = @_;
-	return unless $httpClient && $httpClient->connected;
-
-	my $path = $response->request->uri->path || '';
-	if ($path =~ $ROOT_STATIC_ASSET_RE) {
-		_serveStaticFile($httpClient, $response, catdir($MUTHUR_HTML_DIR, 'assets'), $1, 'public, max-age=31536000, immutable');
+		_serveStaticFile($httpClient, $response, [ $MUTHUR_HTML_DIR ], $1, 'public, max-age=3600');
 		return;
 	}
 
@@ -172,7 +160,7 @@ sub _handleRootAsset {
 }
 
 sub _serveStaticFile {
-	my ($httpClient, $response, $baseDir, $rawRelPath, $cacheControl) = @_;
+	my ($httpClient, $response, $baseDirsRef, $rawRelPath, $cacheControl) = @_;
 	$cacheControl ||= 'public, max-age=3600';
 
 	my $request = $response->request;
@@ -195,21 +183,33 @@ sub _serveStaticFile {
 		return;
 	}
 
-	my $rootReal = realpath($baseDir);
-	if (!$rootReal || !-d $rootReal) {
-		_sendTextError($httpClient, $response, RC_NOT_FOUND, 'Not Found');
-		return;
+	my @baseDirs = ref($baseDirsRef) eq 'ARRAY' ? @{$baseDirsRef} : ($baseDirsRef);
+	my $fileReal;
+	my $forbidden = 0;
+
+	for my $baseDir (@baseDirs) {
+		my $rootReal = realpath($baseDir);
+		next unless $rootReal && -d $rootReal;
+
+		my $candidate = catfile($rootReal, @segments);
+		my $resolved  = realpath($candidate);
+		next unless $resolved && -f $resolved && -r $resolved;
+
+		if (!_isWithinDirectory($rootReal, $resolved)) {
+			$forbidden = 1;
+			next;
+		}
+
+		$fileReal = $resolved;
+		last;
 	}
 
-	my $candidate = catfile($rootReal, @segments);
-	my $fileReal  = realpath($candidate);
-	if (!$fileReal || !-f $fileReal || !-r $fileReal) {
-		_sendTextError($httpClient, $response, RC_NOT_FOUND, 'Not Found');
-		return;
-	}
-
-	if (!_isWithinDirectory($rootReal, $fileReal)) {
-		_sendTextError($httpClient, $response, RC_FORBIDDEN, 'Forbidden');
+	if (!$fileReal) {
+		if ($forbidden) {
+			_sendTextError($httpClient, $response, RC_FORBIDDEN, 'Forbidden');
+		} else {
+			_sendTextError($httpClient, $response, RC_NOT_FOUND, 'Not Found');
+		}
 		return;
 	}
 
@@ -224,7 +224,7 @@ sub _serveStaticFile {
 	$response->header('X-Content-Type-Options' => 'nosniff');
 
 	my $ifNoneMatch = $request->header('If-None-Match');
-	if (defined $ifNoneMatch && ($ifNoneMatch eq $etag || $ifNoneMatch eq '*')) {
+	if (_etagMatches($ifNoneMatch, $etag)) {
 		my $empty = '';
 		$response->code(RC_NOT_MODIFIED);
 		Slim::Web::HTTP::addHTTPResponse($httpClient, $response, \$empty, 1, 0);
@@ -255,6 +255,24 @@ sub _serveStaticFile {
 
 	$response->content_length(length($bytes));
 	Slim::Web::HTTP::addHTTPResponse($httpClient, $response, \$bytes, 1, 0);
+}
+
+# RFC 7232 weak-comparison / multi-token If-None-Match matcher
+sub _etagMatches {
+	my ($header, $etag) = @_;
+	return 0 unless defined $header && length $header && defined $etag && length $etag;
+
+	my $target = $etag;
+	$target =~ s{^W/}{};
+
+	for my $token (split m{,}, $header) {
+		$token =~ s{^\s+|\s+$}{}g;
+		return 1 if $token eq '*';
+		$token =~ s{^W/}{};
+		return 1 if $token eq $target;
+	}
+
+	return 0;
 }
 
 sub _isWithinDirectory {

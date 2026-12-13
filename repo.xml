@@ -4,12 +4,12 @@
     <title lang="EN">MU-TH-UR 6000 Skin Repository</title>
   </details>
   <plugins>
-    <plugin name="MuthurSkin" version="1.0.0" minTarget="8.0.0" maxTarget="*">
+    <plugin name="MuthurSkin" version="1.1.0" minTarget="8.0.0" maxTarget="*">
       <title lang="EN">MU-TH-UR 6000 Skin</title>
       <desc lang="EN">1979 Alien MU-TH-UR 6000 CRT mainframe terminal web skin for Lyrion Music Server.</desc>
-      <url>https://github.com/monkinblue/lms-muthur-skin/releases/download/v1.0.0/MuthurSkin-1.0.0.zip</url>
-      <sha>a36aa3969d02c32369dab94fce622b9e3092a1fe</sha>
-      <creator>Squeezelite-JR</creator>
+      <url>https://github.com/monkinblue/lms-muthur-skin/releases/download/v1.1.0/MuthurSkin-1.1.0.zip</url>
+      <sha>6c16caa78a947935406c680b297f3f2d3939da8a</sha>
+      <creator>monkinblue</creator>
       <link>https://github.com/monkinblue/lms-muthur-skin</link>
       <category>skin</category>
     </plugin>
